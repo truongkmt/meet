@@ -92,6 +92,7 @@
             gap: 14px;
             width: 100%;
             height: 100%;
+            min-height: 100%;
             padding: 14px;
             align-content: stretch;
             justify-content: center;
@@ -102,6 +103,9 @@
             width: 100%;
             height: 100%;
             position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
         .grid-1 { grid-template-columns: minmax(0, 1024px); grid-auto-rows: minmax(260px, 1fr); }
         .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(240px, 1fr); }
@@ -272,7 +276,7 @@
     <!-- ========================================================= -->
     <!-- MÀN HÌNH 2: PHÒNG HỌP CHÍNH (MEETING ROOM SCREEN)         -->
     <!-- ========================================================= -->
-    <div id="meeting-screen" class="hidden h-screen w-screen flex flex-col bg-[#111317] relative">
+    <div id="meeting-screen" class="hidden fixed inset-0 h-screen w-screen flex flex-col bg-[#111317] z-10">
         
         <!-- Thanh thông tin trên cùng (Top Bar) -->
         <div class="h-14 px-4 sm:px-6 flex items-center justify-between border-b border-gray-800/60 bg-[#111317]/90 backdrop-blur-md z-20 shrink-0">
@@ -302,10 +306,10 @@
         </div>
 
         <!-- Khu vực chính: Lưới Video + Bảng điều khiển bên phải (Chat / Thành viên) -->
-        <div class="flex-1 flex overflow-hidden relative min-h-0">
+        <div class="flex-1 w-full flex overflow-hidden relative min-h-0">
             
             <!-- Khu vực Lưới Video (Video Grid Area) -->
-            <div id="video-stage" class="flex-1 h-full min-h-0 flex items-center justify-center overflow-hidden transition-all duration-300">
+            <div id="video-stage" class="flex-1 w-full h-full min-h-0 flex items-stretch justify-center overflow-hidden transition-all duration-300">
                 <div id="video-grid" class="video-grid grid-1">
                     <!-- Các thẻ thành viên (Video Tiles) sẽ được render động bằng JS -->
                 </div>
@@ -1858,9 +1862,13 @@
                 state.audioContext.resume();
             }
 
-            // Chuyển đổi màn hình
-            document.getElementById('lobby-screen').classList.add('hidden');
-            document.getElementById('meeting-screen').classList.remove('hidden');
+            // Chuyển đổi màn hình (đảm bảo bật flex rõ ràng cho meeting-screen)
+            const lobbyEl = document.getElementById('lobby-screen');
+            const meetingEl = document.getElementById('meeting-screen');
+            lobbyEl.classList.add('hidden');
+            meetingEl.classList.remove('hidden');
+            meetingEl.style.display = 'flex';
+
             document.getElementById('display-room-code').textContent = state.roomCode;
             document.getElementById('footer-room-name').textContent = `Phòng: ${state.roomCode}`;
 
@@ -1872,7 +1880,7 @@
                 document.getElementById('meeting-timer').textContent = `${mins}:${secs}`;
             }, 1000);
 
-            // Khởi chạy AI mô phỏng, WebRTC P2P & Đồng bộ Cloud
+            // Luôn đảm bảo có thành viên hiển thị khi vào phòng (mặc định bật nhóm AI nếu người dùng chưa tắt)
             startAISimulation();
             setupBroadcastChannel();
             initWebRTCPeer();
@@ -1892,6 +1900,12 @@
             renderVideoGrid();
             renderParticipantsList();
             renderChatMessages();
+
+            // Vẽ lại khung hình Canvas sau 1 nhịp render DOM để đảm bảo kích thước chuẩn xác
+            requestAnimationFrame(() => {
+                renderVideoGrid();
+            });
+
             showToast(`Đã tham gia phòng họp ${state.roomCode}`, 'success');
         }
 
@@ -1931,7 +1945,9 @@
             document.getElementById('side-panel').classList.add('hidden');
 
             // Quay lại Sảnh chờ
-            document.getElementById('meeting-screen').classList.add('hidden');
+            const meetingEl = document.getElementById('meeting-screen');
+            meetingEl.classList.add('hidden');
+            meetingEl.style.display = '';
             document.getElementById('lobby-screen').classList.remove('hidden');
             updateLobbyMediaUI();
             showToast('Bạn đã rời khỏi cuộc họp', 'info');
