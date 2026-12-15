@@ -12,6 +12,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- PeerJS cho kết nối WebRTC P2P Video/Audio thực tế giữa nhiều tab/thiết bị -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <style>
         body {
             font-family: 'Inter', sans-serif;
@@ -77,34 +79,41 @@
                 opacity: 0;
             }
         }
-        .floating-emoji {
+        .floating-reaction {
             position: fixed;
             bottom: 96px;
-            pointer-events: none;
             z-index: 60;
-            animation: floatUp 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-            filter: drop-shadow(0 4px 12px rgba(0,0,0,0.4));
+            pointer-events: none;
+            animation: floatUp 2.6s ease-out forwards;
         }
-
-        /* Lưới video co giãn linh hoạt */
+        /* Lưới video co giãn linh hoạt - đảm bảo chiều cao tối thiểu rõ ràng không bao giờ co về 0px */
         .video-grid {
             display: grid;
-            gap: 12px;
+            gap: 14px;
             width: 100%;
             height: 100%;
-            padding: 12px;
-            align-content: center;
+            padding: 14px;
+            align-content: stretch;
             justify-content: center;
+            overflow-y: auto;
         }
-        .grid-1 { grid-template-columns: minmax(0, 960px); grid-template-rows: minmax(0, 1fr); }
-        .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
-        .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-        .grid-5, .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-        .grid-many { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); grid-auto-rows: minmax(0, 1fr); }
+        .video-tile {
+            min-height: 220px;
+            width: 100%;
+            height: 100%;
+            position: relative;
+        }
+        .grid-1 { grid-template-columns: minmax(0, 1024px); grid-auto-rows: minmax(260px, 1fr); }
+        .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(240px, 1fr); }
+        .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(220px, 1fr)); }
+        .grid-5, .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(220px, 1fr)); }
+        .grid-many { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); grid-auto-rows: minmax(220px, 1fr); }
 
         @media (max-width: 768px) {
-            .grid-2 { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-            .grid-3, .grid-4, .grid-5, .grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); }
+            .grid-1 { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(240px, 1fr); }
+            .grid-2 { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(220px, 1fr)); }
+            .grid-3, .grid-4, .grid-5, .grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(200px, 1fr); }
+            .video-tile { min-height: 200px; }
         }
     </style>
 </head>
@@ -145,11 +154,14 @@
             
             <!-- Cột Trái: Khung xem trước Camera & Micro -->
             <div class="w-full lg:w-7/12 flex flex-col items-center">
-                <div class="relative w-full aspect-video bg-[#1a1d24] rounded-2xl overflow-hidden border border-gray-800 shadow-2xl flex items-center justify-center group">
+                <div class="relative w-full aspect-video min-h-[240px] bg-[#1a1d24] rounded-2xl overflow-hidden border border-gray-800 shadow-2xl flex items-center justify-center group">
                     <!-- Video Preview -->
                     <video id="lobby-video" autoplay playsinline muted class="w-full h-full object-cover mirror-video hidden"></video>
                     
-                    <!-- Avatar dự phòng khi tắt cam / không có thiết bị -->
+                    <!-- Canvas Studio Preview khi không có webcam vật lý nhưng vẫn bật Cam -->
+                    <canvas id="lobby-canvas" width="640" height="360" class="w-full h-full object-cover hidden"></canvas>
+                    
+                    <!-- Avatar dự phòng khi tắt cam -->
                     <div id="lobby-avatar-fallback" class="flex flex-col items-center justify-center gap-3 p-6 text-center">
                         <div id="lobby-avatar-circle" class="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-3xl sm:text-4xl font-bold text-white shadow-xl border-4 border-gray-800">
                             B
@@ -240,8 +252,8 @@
                             <i data-lucide="users" class="w-4 h-4"></i>
                         </div>
                         <div>
-                            <div class="text-sm font-medium text-gray-200">Thêm đồng nghiệp AI mô phỏng</div>
-                            <div class="text-xs text-gray-500">Trải nghiệm không gian họp nhóm sống động</div>
+                            <div class="text-sm font-medium text-gray-200">Thêm đồng nghiệp AI (Video trực quan)</div>
+                            <div class="text-xs text-gray-500">Minh Anh, Hoàng Nam, Thảo Vy tham gia cùng</div>
                         </div>
                     </div>
                     <input id="toggle-ai-peers" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded cursor-pointer">
@@ -277,19 +289,23 @@
             </div>
 
             <div class="flex items-center gap-2">
+                <button id="btn-top-add-member" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-semibold transition-all" title="Thêm thành viên ảo hoặc sao chép link mời họp thật">
+                    <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+                    <span>+ Mời / Thêm thành viên</span>
+                </button>
                 <div id="screen-share-badge" class="hidden items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-medium">
                     <i data-lucide="monitor-up" class="w-3.5 h-3.5"></i>
                     <span>Đang chia sẻ màn hình</span>
                 </div>
-                <span class="hidden sm:inline text-xs text-gray-500">VinaMeet HD</span>
+                <span class="hidden md:inline text-xs text-gray-500">VinaMeet HD</span>
             </div>
         </div>
 
         <!-- Khu vực chính: Lưới Video + Bảng điều khiển bên phải (Chat / Thành viên) -->
-        <div class="flex-1 flex overflow-hidden relative">
+        <div class="flex-1 flex overflow-hidden relative min-h-0">
             
             <!-- Khu vực Lưới Video (Video Grid Area) -->
-            <div id="video-stage" class="flex-1 h-full flex items-center justify-center overflow-hidden transition-all duration-300">
+            <div id="video-stage" class="flex-1 h-full min-h-0 flex items-center justify-center overflow-hidden transition-all duration-300">
                 <div id="video-grid" class="video-grid grid-1">
                     <!-- Các thẻ thành viên (Video Tiles) sẽ được render động bằng JS -->
                 </div>
@@ -333,10 +349,14 @@
 
                 <!-- Nội dung Tab Thành viên -->
                 <div id="panel-participants-content" class="hidden flex-1 flex flex-col overflow-hidden">
-                    <div class="p-3 border-b border-gray-800">
-                        <button id="btn-panel-invite" type="button" class="w-full py-2 px-3 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-medium text-gray-200 flex items-center justify-center gap-2 transition-colors">
-                            <i data-lucide="user-plus" class="w-4 h-4 text-blue-400"></i>
-                            <span>Sao chép liên kết mời tham gia</span>
+                    <div class="p-3 border-b border-gray-800 flex flex-col gap-2">
+                        <button id="btn-panel-invite" type="button" class="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors shadow">
+                            <i data-lucide="link" class="w-4 h-4"></i>
+                            <span>Sao chép link mời họp thật (mở tab khác)</span>
+                        </button>
+                        <button id="btn-panel-add-ai" type="button" class="w-full py-2 px-3 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-medium text-gray-200 flex items-center justify-center gap-2 transition-colors">
+                            <i data-lucide="user-plus" class="w-4 h-4 text-emerald-400"></i>
+                            <span>+ Thêm thành viên mô phỏng</span>
                         </button>
                     </div>
                     <div id="participants-list" class="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
@@ -400,16 +420,60 @@
 
             <!-- Bên phải: Nút mở Chat & Thành viên -->
             <div class="flex items-center justify-end gap-2 sm:w-1/4 ml-2">
+                <button id="btn-footer-invite" type="button" class="hidden lg:flex items-center gap-1.5 px-3 py-2 rounded-full bg-gray-800/80 hover:bg-gray-700 text-gray-200 text-xs font-medium transition-all" title="Mời thêm người tham gia">
+                    <i data-lucide="user-plus" class="w-4 h-4 text-blue-400"></i>
+                    <span>Mời</span>
+                </button>
                 <button id="btn-ctrl-chat" type="button" class="p-3 rounded-full bg-gray-800/80 hover:bg-gray-700 text-gray-200 transition-all relative" title="Trò chuyện trong cuộc họp">
                     <i data-lucide="message-square" class="w-5 h-5"></i>
                     <span id="unread-chat-dot" class="hidden absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-blue-500 ring-2 ring-[#161920]"></span>
                 </button>
                 <button id="btn-ctrl-users" type="button" class="p-3 rounded-full bg-gray-800/80 hover:bg-gray-700 text-gray-200 transition-all relative flex items-center gap-1.5" title="Danh sách người tham gia">
                     <i data-lucide="users" class="w-5 h-5"></i>
-                    <span id="footer-users-count" class="text-xs font-semibold hidden sm:inline">1</span>
+                    <span id="footer-users-count" class="text-xs font-semibold">1</span>
                 </button>
             </div>
         </footer>
+    </div>
+
+    <!-- Modal Mời / Thêm thành viên -->
+    <div id="invite-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-[#1c2029] border border-gray-700 rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                    <i data-lucide="user-plus" class="w-5 h-5 text-blue-400"></i>
+                    <span>Mời hoặc Thêm thành viên</span>
+                </h3>
+                <button id="btn-close-invite-modal" type="button" class="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            
+            <div class="p-3.5 rounded-xl bg-[#13161c] border border-gray-800 flex flex-col gap-2">
+                <span class="text-xs font-semibold text-gray-400 uppercase">1. Họp thật qua WebRTC (Mở tab/thiết bị khác)</span>
+                <p class="text-xs text-gray-400">Sao chép đường dẫn bên dưới và mở ở tab trình duyệt khác để kết nối video/audio P2P trực tiếp:</p>
+                <div class="flex gap-2 mt-1">
+                    <input id="modal-invite-link" type="text" readonly class="flex-1 bg-[#1c2029] border border-gray-700 rounded-lg px-3 py-2 text-xs font-mono text-blue-300 outline-none">
+                    <button id="btn-modal-copy-link" type="button" class="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shrink-0">
+                        Sao chép
+                    </button>
+                </div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-[#13161c] border border-gray-800 flex flex-col gap-2.5">
+                <span class="text-xs font-semibold text-gray-400 uppercase">2. Thành viên mô phỏng (Video Canvas HD)</span>
+                <div class="flex items-center justify-between">
+                    <span class="text-sm text-gray-300">Hiển thị nhóm đồng nghiệp AI</span>
+                    <button id="btn-modal-toggle-ai" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
+                        Bật / Tắt nhóm AI
+                    </button>
+                </div>
+                <button id="btn-modal-add-one-ai" type="button" class="w-full py-2 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-medium text-gray-200 flex items-center justify-center gap-1.5">
+                    <i data-lucide="plus" class="w-4 h-4 text-blue-400"></i>
+                    <span>Thêm 1 thành viên mô phỏng mới</span>
+                </button>
+            </div>
+        </div>
     </div>
 
     <!-- Modal xác nhận rời phòng -->
@@ -499,6 +563,7 @@
             handRaised: false,
             isSpeaking: false,
             localStream: null,
+            virtualLocalStream: null, // Stream từ Canvas nếu không có webcam vật lý
             screenStream: null,
             audioContext: null,
             analyser: null,
@@ -508,20 +573,82 @@
             meetingSeconds: 0,
             timerInterval: null,
             aiSimulationInterval: null,
+            canvasAnimFrameId: null,
             unsubParticipants: null,
             unsubMessages: null,
             unsubReactions: null,
             heartbeatInterval: null,
             remoteParticipants: {}, // Từ Firestore
+            remoteMediaStreams: {}, // WebRTC MediaStreams từ PeerJS (peerId -> MediaStream)
+            peerInstance: null,
+            activeCalls: {},
+            broadcastChannel: null, // Đồng bộ tức thì giữa các tab cùng trình duyệt
             aiPeers: [], // Đồng nghiệp AI mô phỏng
             messages: []
         };
 
-        // Dữ liệu đồng nghiệp AI mô phỏng chuyên nghiệp
+        // Dữ liệu đồng nghiệp AI mô phỏng chuyên nghiệp (Luôn bật Camera Canvas trực quan)
         const AI_PROFILES = [
-            { id: 'ai-1', name: 'Nguyễn Thảo Vy', role: 'Product Manager', color: 'from-pink-500 to-rose-600', micOn: true, camOn: false, handRaised: false, isSpeaking: false, isAI: true },
-            { id: 'ai-2', name: 'Trần Hoàng Nam', role: 'Tech Lead', color: 'from-emerald-500 to-teal-600', micOn: true, camOn: false, handRaised: false, isSpeaking: false, isAI: true },
-            { id: 'ai-3', name: 'Lê Minh Tuấn', role: 'UI/UX Designer', color: 'from-amber-500 to-orange-600', micOn: false, camOn: false, handRaised: false, isSpeaking: false, isAI: true }
+            {
+                id: 'ai-1',
+                name: 'Minh Anh',
+                role: 'Product Manager',
+                color: 'from-pink-500 to-rose-600',
+                bgTop: '#1e293b',
+                bgBottom: '#0f172a',
+                accent: '#ec4899',
+                skin: '#fde68a',
+                hair: '#1e1b4b',
+                shirt: '#db2777',
+                gender: 'female',
+                micOn: true,
+                camOn: true,
+                handRaised: false,
+                isSpeaking: true,
+                isAI: true
+            },
+            {
+                id: 'ai-2',
+                name: 'Hoàng Nam',
+                role: 'Tech Lead',
+                color: 'from-emerald-500 to-teal-600',
+                bgTop: '#132a2e',
+                bgBottom: '#09171a',
+                accent: '#10b981',
+                skin: '#fed7aa',
+                hair: '#111827',
+                shirt: '#059669',
+                gender: 'male',
+                micOn: true,
+                camOn: true,
+                handRaised: false,
+                isSpeaking: false,
+                isAI: true
+            },
+            {
+                id: 'ai-3',
+                name: 'Thảo Vy',
+                role: 'UI/UX Designer',
+                color: 'from-amber-500 to-orange-600',
+                bgTop: '#291d2e',
+                bgBottom: '#150f19',
+                accent: '#f59e0b',
+                skin: '#fef3c7',
+                hair: '#451a03',
+                shirt: '#d97706',
+                gender: 'female',
+                micOn: false,
+                camOn: true,
+                handRaised: false,
+                isSpeaking: false,
+                isAI: true
+            }
+        ];
+
+        const EXTRA_AI_NAMES = [
+            { name: 'Đức Huy', role: 'Backend Engineer', gender: 'male', shirt: '#2563eb', accent: '#3b82f6' },
+            { name: 'Khánh Linh', role: 'Business Analyst', gender: 'female', shirt: '#7c3aed', accent: '#8b5cf6' },
+            { name: 'Quốc Bảo', role: 'QA Lead', gender: 'male', shirt: '#0891b2', accent: '#06b6d4' }
         ];
 
         const AI_CHAT_REPLIES = [
@@ -533,73 +660,81 @@
         ];
 
         // ==========================================
-        // 3. TIỆN ÍCH GIAO DIỆN & THÔNG BÁO
+        // 3. CÁC HÀM TIỆN ÍCH (HELPERS)
         // ==========================================
-        function showToast(message, type = 'info') {
-            const container = document.getElementById('toast-container');
-            const toast = document.createElement('div');
-            const colors = {
-                info: 'bg-gray-800/95 border-gray-700 text-white',
-                success: 'bg-emerald-900/95 border-emerald-700 text-emerald-100',
-                warning: 'bg-amber-900/95 border-amber-700 text-amber-100',
-                error: 'bg-red-900/95 border-red-700 text-red-100'
-            };
-            toast.className = `px-4 py-2.5 rounded-xl border shadow-2xl backdrop-blur-md text-sm font-medium flex items-center gap-2 transition-all duration-300 transform translate-y-0 opacity-100 ${colors[type] || colors.info}`;
-            toast.textContent = message;
-            container.appendChild(toast);
-
-            setTimeout(() => {
-                toast.classList.add('opacity-0', '-translate-y-2');
-                setTimeout(() => toast.remove(), 300);
-            }, 3000);
-        }
-
         function generateRoomCode() {
-            const chars = 'abcdefghijklmnopqrstuvwxyz';
+            const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
             const part = (len) => Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
             return `${part(3)}-${part(4)}-${part(3)}`;
         }
 
         function getInitials(name) {
-            if (!name) return 'B';
+            if (!name) return 'U';
             const parts = name.trim().split(/\s+/);
             if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
             return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
         }
 
-        function copyTextToClipboard(text, successMsg) {
-            const textarea = document.createElement('textarea');
-            textarea.value = text;
-            textarea.style.position = 'fixed';
-            textarea.style.opacity = '0';
-            document.body.appendChild(textarea);
-            textarea.select();
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const colors = {
+                info: 'bg-gray-800/95 border-gray-700 text-gray-100',
+                success: 'bg-emerald-950/95 border-emerald-700/70 text-emerald-200',
+                warning: 'bg-amber-950/95 border-amber-700/70 text-amber-200',
+                error: 'bg-red-950/95 border-red-700/70 text-red-200'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `px-4 py-2.5 rounded-xl border shadow-xl backdrop-blur-md text-xs sm:text-sm font-medium flex items-center gap-2 transition-all duration-300 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-8px)';
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        function copyTextToClipboard(text, successMsg = 'Đã sao chép vào bộ nhớ tạm!') {
             try {
+                const textarea = document.createElement('textarea');
+                textarea.value = text;
+                textarea.style.position = 'fixed';
+                textarea.style.opacity = '0';
+                document.body.appendChild(textarea);
+                textarea.select();
                 document.execCommand('copy');
+                document.body.removeChild(textarea);
                 showToast(successMsg, 'success');
-            } catch (e) {
-                showToast('Không thể sao chép tự động', 'error');
+            } catch (err) {
+                console.warn('Không thể sao chép:', err);
+                showToast('Không thể sao chép tự động, vui lòng sao chép thủ công', 'warning');
             }
-            document.body.removeChild(textarea);
         }
 
         function spawnFloatingEmoji(emoji, senderName = '') {
             const layer = document.getElementById('reactions-layer');
-            const el = document.createElement('div');
-            el.className = 'floating-emoji flex flex-col items-center';
-            const leftPercent = 15 + Math.random() * 70;
-            el.style.left = `${leftPercent}%`;
+            if (!layer) return;
 
-            el.innerHTML = `
-                <span class="text-4xl sm:text-5xl">${emoji}</span>
-                ${senderName ? `<span class="text-[11px] bg-black/70 text-white px-2 py-0.5 rounded-full mt-1 border border-white/10">${senderName}</span>` : ''}
+            const item = document.createElement('div');
+            item.className = 'floating-reaction flex flex-col items-center gap-1';
+            const leftPercent = 15 + Math.random() * 70;
+            item.style.left = `${leftPercent}%`;
+
+            item.innerHTML = `
+                <span class="text-3xl sm:text-4xl drop-shadow-lg">${emoji}</span>
+                ${senderName ? `<span class="px-2 py-0.5 rounded-full bg-black/70 text-[11px] text-white font-medium border border-white/10 whitespace-nowrap">${escapeHTML(senderName)}</span>` : ''}
             `;
-            layer.appendChild(el);
-            setTimeout(() => el.remove(), 2700);
+
+            layer.appendChild(item);
+            setTimeout(() => item.remove(), 2700);
         }
 
         // ==========================================
-        // 4. XỬ LÝ CAMERA, MICRO & CHIA SẺ MÀN HÌNH
+        // 4. XỬ LÝ CAMERA, MICRO & LUỒNG VIDEO CANVAS
         // ==========================================
         async function initLocalMedia() {
             try {
@@ -617,12 +752,224 @@
                 updateLobbyMediaUI();
                 document.getElementById('btn-retry-media').classList.add('hidden');
             } catch (err) {
-                console.warn("Không truy cập được camera/micro thật, kích hoạt chế độ dự phòng:", err);
+                console.warn("Không truy cập được webcam vật lý, kích hoạt Camera Studio Canvas:", err);
                 state.localStream = null;
-                state.camOn = false;
-                state.micOn = true; // Cho phép bật trạng thái mic mô phỏng
-                updateLobbyMediaUI("Không tìm thấy camera hoặc chưa cấp quyền (Dùng Avatar)");
+                state.camOn = true; // Vẫn bật camera mặc định bằng Studio Canvas để người dùng luôn hiện hình
+                state.micOn = true;
+                createVirtualLocalCanvasStream();
+                updateLobbyMediaUI("Đang dùng Camera Studio ảo (Không tìm thấy webcam)");
                 document.getElementById('btn-retry-media').classList.remove('hidden');
+            }
+        }
+
+        function createVirtualLocalCanvasStream() {
+            const canvas = document.getElementById('lobby-canvas');
+            if (!canvas) return;
+            try {
+                if (canvas.captureStream) {
+                    state.virtualLocalStream = canvas.captureStream(24);
+                }
+            } catch (e) {
+                console.warn("captureStream fallback:", e);
+            }
+        }
+
+        // Vẽ khung hình video hoạt họa sinh động lên Canvas (nhân vật chuyển động, nháy mắt, mấp máy môi, sóng âm, nền văn phòng)
+        function drawAnimatedParticipantCanvas(canvas, profile, timeMs) {
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            const w = canvas.width;
+            const h = canvas.height;
+            const t = timeMs / 1000;
+
+            // 1. Nền văn phòng hiện đại có chiều sâu (Gradient + Bokeh + Cửa sổ ánh sáng)
+            const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+            bgGrad.addColorStop(0, profile.bgTop || '#1e293b');
+            bgGrad.addColorStop(1, profile.bgBottom || '#0f172a');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, w, h);
+
+            // Cửa sổ kính văn phòng mờ phía sau
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+            ctx.fillRect(w * 0.08, h * 0.12, w * 0.28, h * 0.55);
+            ctx.fillRect(w * 0.64, h * 0.12, w * 0.28, h * 0.55);
+
+            // Hạt ánh sáng bokeh chuyển động nhẹ
+            for (let i = 0; i < 6; i++) {
+                const bx = ((i * 137 + t * 12) % (w + 60)) - 30;
+                const by = h * (0.2 + (i % 3) * 0.25) + Math.sin(t + i) * 8;
+                ctx.beginPath();
+                ctx.arc(bx, by, 14 + (i % 3) * 8, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+                ctx.fill();
+            }
+
+            // Vòng hào quang phía sau nhân vật khi đang nói
+            const cx = w / 2;
+            const cy = h * 0.52;
+            if (profile.isSpeaking && profile.micOn) {
+                const pulse = 1 + Math.sin(t * 10) * 0.08;
+                const glow = ctx.createRadialGradient(cx, cy, 30, cx, cy, 130 * pulse);
+                glow.addColorStop(0, (profile.accent || '#3b82f6') + '55');
+                glow.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = glow;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 130 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Chuyển động thở & gật đầu tự nhiên
+            const bobY = Math.sin(t * 2.2 + (profile.id?.charCodeAt(3) || 0)) * 4;
+            const headTilt = Math.sin(t * 1.4) * 0.04 + (profile.isSpeaking ? Math.sin(t * 6) * 0.03 : 0);
+
+            ctx.save();
+            ctx.translate(cx, cy + bobY);
+
+            // 2. Thân / Vai áo
+            ctx.fillStyle = profile.shirt || '#2563eb';
+            ctx.beginPath();
+            ctx.ellipse(0, 95, 86, 58, 0, Math.PI, 0, false);
+            ctx.fill();
+
+            // Cổ áo
+            ctx.fillStyle = profile.skin || '#fed7aa';
+            ctx.fillRect(-16, 28, 32, 26);
+
+            // 3. Đầu nhân vật (xoay nhẹ theo nhịp nói)
+            ctx.save();
+            ctx.rotate(headTilt);
+
+            // Tóc sau (nếu là nữ)
+            if (profile.gender === 'female') {
+                ctx.fillStyle = profile.hair || '#1e1b4b';
+                ctx.beginPath();
+                ctx.roundRect(-48, -48, 96, 98, 42);
+                ctx.fill();
+            }
+
+            // Khuôn mặt
+            ctx.fillStyle = profile.skin || '#fed7aa';
+            ctx.beginPath();
+            ctx.roundRect(-38, -44, 76, 84, 36);
+            ctx.fill();
+
+            // Tóc mái phía trên
+            ctx.fillStyle = profile.hair || '#111827';
+            ctx.beginPath();
+            ctx.arc(0, -18, 40, Math.PI, 0, false);
+            ctx.fill();
+
+            // Mắt & Nháy mắt định kỳ mỗi ~3.5 giây
+            const blinkCycle = (t + (profile.id?.length || 1)) % 3.8;
+            const isBlinking = blinkCycle > 3.62;
+
+            ctx.fillStyle = '#1f2937';
+            if (isBlinking) {
+                ctx.lineWidth = 2.5;
+                ctx.strokeStyle = '#1f2937';
+                ctx.beginPath();
+                ctx.moveTo(-20, -4); ctx.lineTo(-10, -4);
+                ctx.moveTo(10, -4); ctx.lineTo(20, -4);
+                ctx.stroke();
+            } else {
+                ctx.beginPath();
+                ctx.arc(-15, -4, 4.2, 0, Math.PI * 2);
+                ctx.arc(15, -4, 4.2, 0, Math.PI * 2);
+                ctx.fill();
+                // Điểm sáng trong mắt
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(-13.8, -5.2, 1.4, 0, Math.PI * 2);
+                ctx.arc(16.2, -5.2, 1.4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Miệng biểu cảm (mấp máy theo nhịp khi isSpeaking = true)
+            ctx.fillStyle = '#be123c';
+            if (profile.isSpeaking && profile.micOn) {
+                const mouthOpen = 3 + Math.abs(Math.sin(t * 14)) * 7;
+                ctx.beginPath();
+                ctx.ellipse(0, 16, 9, mouthOpen, 0, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                // Nụ cười mỉm thân thiện
+                ctx.strokeStyle = '#9f1239';
+                ctx.lineWidth = 2.5;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.arc(0, 12, 10, 0.2 * Math.PI, 0.8 * Math.PI);
+                ctx.stroke();
+            }
+
+            ctx.restore();
+            ctx.restore();
+
+            // 4. Thanh sóng âm thanh trực quan phía dưới nếu đang nói
+            if (profile.isSpeaking && profile.micOn) {
+                const bars = 9;
+                const barWidth = 4;
+                const gap = 4;
+                const startX = cx - ((bars * (barWidth + gap)) / 2);
+                ctx.fillStyle = profile.accent || '#60a5fa';
+                for (let b = 0; b < bars; b++) {
+                    const barH = 6 + Math.abs(Math.sin(t * 12 + b * 0.9)) * 18;
+                    ctx.beginPath();
+                    ctx.roundRect(startX + b * (barWidth + gap), h - 28 - barH / 2, barWidth, barH, 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        // Vòng lặp render toàn bộ các thẻ Canvas đang hiển thị trên màn hình
+        function startGlobalCanvasLoop() {
+            const renderLoop = (now) => {
+                // 1. Canvas ở Sảnh chờ
+                const lobbyCanvas = document.getElementById('lobby-canvas');
+                if (!state.inMeeting && lobbyCanvas && !lobbyCanvas.classList.contains('hidden')) {
+                    drawAnimatedParticipantCanvas(lobbyCanvas, {
+                        id: state.userId,
+                        bgTop: '#1e293b',
+                        bgBottom: '#0f172a',
+                        accent: '#3b82f6',
+                        shirt: '#2563eb',
+                        gender: 'male',
+                        micOn: state.micOn,
+                        isSpeaking: state.micOn && Math.sin(now / 300) > 0.3
+                    }, now);
+                }
+
+                // 2. Canvas của Local User trong phòng họp (nếu dùng Camera Studio ảo)
+                if (state.inMeeting) {
+                    const localCanvas = document.getElementById('canvas-local');
+                    if (localCanvas) {
+                        drawAnimatedParticipantCanvas(localCanvas, {
+                            id: state.userId,
+                            bgTop: '#1e293b',
+                            bgBottom: '#0f172a',
+                            accent: '#3b82f6',
+                            shirt: '#2563eb',
+                            gender: 'male',
+                            micOn: state.micOn,
+                            isSpeaking: state.isSpeaking || (state.micOn && Math.sin(now / 400) > 0.65)
+                        }, now);
+                    }
+
+                    // 3. Canvas của các đồng nghiệp AI trong phòng họp
+                    state.aiPeers.forEach(ai => {
+                        if (ai.camOn) {
+                            const aiCanvas = document.getElementById(`canvas-${ai.id}`);
+                            if (aiCanvas) {
+                                drawAnimatedParticipantCanvas(aiCanvas, ai, now);
+                            }
+                        }
+                    });
+                }
+
+                state.canvasAnimFrameId = requestAnimationFrame(renderLoop);
+            };
+            if (!state.canvasAnimFrameId) {
+                state.canvasAnimFrameId = requestAnimationFrame(renderLoop);
             }
         }
 
@@ -682,23 +1029,32 @@
 
         function updateLobbyMediaUI(customCamMsg = null) {
             const videoEl = document.getElementById('lobby-video');
+            const canvasEl = document.getElementById('lobby-canvas');
             const fallbackEl = document.getElementById('lobby-avatar-fallback');
             const camMsgEl = document.getElementById('lobby-cam-status-msg');
             const btnMic = document.getElementById('lobby-toggle-mic');
             const btnCam = document.getElementById('lobby-toggle-cam');
             const micLabel = document.getElementById('lobby-mic-label');
 
-            // Cập nhật Video
-            if (state.localStream && state.camOn && state.localStream.getVideoTracks().length > 0) {
-                state.localStream.getVideoTracks().forEach(t => t.enabled = true);
-                videoEl.srcObject = state.localStream;
-                videoEl.classList.remove('hidden');
-                fallbackEl.classList.add('hidden');
+            // Cập nhật Video hoặc Studio Canvas
+            if (state.camOn) {
+                if (state.localStream && state.localStream.getVideoTracks().length > 0) {
+                    state.localStream.getVideoTracks().forEach(t => t.enabled = true);
+                    videoEl.srcObject = state.localStream;
+                    videoEl.classList.remove('hidden');
+                    canvasEl.classList.add('hidden');
+                    fallbackEl.classList.add('hidden');
+                } else {
+                    videoEl.classList.add('hidden');
+                    canvasEl.classList.remove('hidden');
+                    fallbackEl.classList.add('hidden');
+                }
             } else {
                 if (state.localStream) {
                     state.localStream.getVideoTracks().forEach(t => t.enabled = false);
                 }
                 videoEl.classList.add('hidden');
+                canvasEl.classList.add('hidden');
                 fallbackEl.classList.remove('hidden');
                 camMsgEl.textContent = customCamMsg || "Camera đang tắt";
             }
@@ -780,14 +1136,149 @@
         }
 
         // ==========================================
-        // 5. ĐỒNG BỘ DỮ LIỆU FIREBASE FIRESTORE
+        // 5. ĐỒNG BỘ FIREBASE & KẾT NỐI WEBRTC P2P (PEERJS)
         // ==========================================
+        function getOutgoingMediaStream() {
+            if (state.screenSharing && state.screenStream) return state.screenStream;
+            if (state.localStream) return state.localStream;
+            if (state.virtualLocalStream) return state.virtualLocalStream;
+            const lobbyCanvas = document.getElementById('lobby-canvas');
+            if (lobbyCanvas && lobbyCanvas.captureStream) {
+                state.virtualLocalStream = lobbyCanvas.captureStream(24);
+                return state.virtualLocalStream;
+            }
+            return null;
+        }
+
+        function initWebRTCPeer() {
+            if (typeof Peer === 'undefined') return;
+            try {
+                // Tạo PeerID duy nhất gắn với mã phòng để dễ nhận diện
+                const cleanPeerId = `vm-${state.roomCode.replace(/[^a-z0-9]/g, '')}-${state.userId}`;
+                const peer = new Peer(cleanPeerId, { debug: 0 });
+                state.peerInstance = peer;
+
+                peer.on('open', (id) => {
+                    state.peerId = id;
+                    syncParticipantToCloud();
+                    broadcastTabPresence('join');
+                });
+
+                // Nhận cuộc gọi video/audio từ thành viên khác trong phòng
+                peer.on('call', (call) => {
+                    const streamToSend = getOutgoingMediaStream();
+                    call.answer(streamToSend || undefined);
+                    state.activeCalls[call.peer] = call;
+
+                    call.on('stream', (remoteStream) => {
+                        state.remoteMediaStreams[call.peer] = remoteStream;
+                        renderVideoGrid();
+                    });
+                    call.on('close', () => {
+                        delete state.remoteMediaStreams[call.peer];
+                        delete state.activeCalls[call.peer];
+                        renderVideoGrid();
+                    });
+                });
+
+                peer.on('error', (err) => {
+                    console.warn("PeerJS info:", err.type);
+                });
+            } catch (e) {
+                console.warn("WebRTC PeerJS fallback:", e);
+            }
+        }
+
+        function callRemotePeer(targetPeerId) {
+            if (!state.peerInstance || !targetPeerId || targetPeerId === state.peerId) return;
+            if (state.activeCalls[targetPeerId]) return;
+
+            const streamToSend = getOutgoingMediaStream();
+            if (!streamToSend) return;
+
+            try {
+                const call = state.peerInstance.call(targetPeerId, streamToSend);
+                if (!call) return;
+                state.activeCalls[targetPeerId] = call;
+
+                call.on('stream', (remoteStream) => {
+                    state.remoteMediaStreams[targetPeerId] = remoteStream;
+                    renderVideoGrid();
+                });
+                call.on('close', () => {
+                    delete state.remoteMediaStreams[targetPeerId];
+                    delete state.activeCalls[targetPeerId];
+                    renderVideoGrid();
+                });
+            } catch (e) {
+                console.warn("Không thể gọi WebRTC tới peer:", e);
+            }
+        }
+
+        // Kênh BroadcastChannel hỗ trợ mở nhiều tab trên cùng trình duyệt thấy nhau ngay lập tức kể cả khi offline
+        function setupBroadcastChannel() {
+            if (typeof BroadcastChannel === 'undefined') return;
+            if (state.broadcastChannel) state.broadcastChannel.close();
+
+            const bc = new BroadcastChannel(`vinameet_room_${state.roomCode}`);
+            state.broadcastChannel = bc;
+
+            bc.onmessage = (event) => {
+                const msg = event.data;
+                if (!msg || msg.senderId === state.userId || !state.inMeeting) return;
+
+                if (msg.type === 'join' || msg.type === 'sync') {
+                    state.remoteParticipants[msg.senderId] = msg.payload;
+                    if (msg.payload.peerId && state.peerId && state.peerId > msg.payload.peerId) {
+                        callRemotePeer(msg.payload.peerId);
+                    }
+                    renderVideoGrid();
+                    renderParticipantsList();
+                    if (msg.type === 'join') {
+                        showToast(`${msg.payload.name} vừa tham gia phòng họp`, 'info');
+                        broadcastTabPresence('sync');
+                    }
+                } else if (msg.type === 'leave') {
+                    delete state.remoteParticipants[msg.senderId];
+                    delete state.remoteMediaStreams[msg.peerId];
+                    renderVideoGrid();
+                    renderParticipantsList();
+                } else if (msg.type === 'chat') {
+                    state.messages.push(msg.payload);
+                    renderChatMessages();
+                } else if (msg.type === 'reaction') {
+                    spawnFloatingEmoji(msg.emoji, msg.senderName);
+                }
+            };
+        }
+
+        function broadcastTabPresence(type = 'sync') {
+            if (!state.broadcastChannel) return;
+            state.broadcastChannel.postMessage({
+                type,
+                senderId: state.userId,
+                peerId: state.peerId || '',
+                payload: {
+                    id: state.userId,
+                    peerId: state.peerId || '',
+                    name: state.userName,
+                    micOn: state.micOn,
+                    camOn: state.camOn,
+                    screenSharing: state.screenSharing,
+                    handRaised: state.handRaised,
+                    lastSeen: Date.now()
+                }
+            });
+        }
+
         async function syncParticipantToCloud() {
+            broadcastTabPresence('sync');
             if (!isFirebaseReady || !currentUser || !state.roomCode || !state.inMeeting) return;
             try {
                 const docRef = doc(db, 'artifacts', appId, 'public', 'data', `meet_${state.roomCode}_users`, state.userId);
                 await setDoc(docRef, {
                     id: state.userId,
+                    peerId: state.peerId || '',
                     name: state.userName,
                     micOn: state.micOn,
                     camOn: state.camOn,
@@ -801,6 +1292,7 @@
         }
 
         async function removeParticipantFromCloud() {
+            broadcastTabPresence('leave');
             if (!isFirebaseReady || !currentUser || !state.roomCode) return;
             try {
                 const docRef = doc(db, 'artifacts', appId, 'public', 'data', `meet_${state.roomCode}_users`, state.userId);
@@ -823,6 +1315,10 @@
                     // Bỏ qua bản thân và các phiên đã ngắt kết nối quá 25 giây
                     if (data.id !== state.userId && (now - (data.lastSeen || 0) < 25000)) {
                         remotes[data.id] = data;
+                        // Chủ động gọi WebRTC P2P nếu phát hiện thành viên mới có peerId
+                        if (data.peerId && state.peerId && state.peerId > data.peerId) {
+                            callRemotePeer(data.peerId);
+                        }
                     }
                 });
                 state.remoteParticipants = remotes;
@@ -895,6 +1391,10 @@
                 renderChatMessages();
             }
 
+            if (state.broadcastChannel) {
+                state.broadcastChannel.postMessage({ type: 'chat', senderId: state.userId, payload: msgObj });
+            }
+
             // Phản hồi tự nhiên từ đồng nghiệp AI nếu đang bật mô phỏng
             if (state.aiPeers.length > 0 && Math.random() > 0.25) {
                 const randomPeer = state.aiPeers[Math.floor(Math.random() * state.aiPeers.length)];
@@ -919,6 +1419,9 @@
 
         async function triggerReaction(emoji) {
             spawnFloatingEmoji(emoji, state.userName);
+            if (state.broadcastChannel) {
+                state.broadcastChannel.postMessage({ type: 'reaction', senderId: state.userId, senderName: state.userName, emoji });
+            }
             if (isFirebaseReady && currentUser) {
                 try {
                     const reactCol = collection(db, 'artifacts', appId, 'public', 'data', `meet_${state.roomCode}_reactions`);
@@ -953,19 +1456,21 @@
                 }
             ];
 
-            // Thêm người dùng thật từ Firestore
+            // Thêm người dùng thật từ Firestore / BroadcastChannel / WebRTC
             Object.values(state.remoteParticipants).forEach((p, idx) => {
                 const gradients = ['from-purple-600 to-indigo-600', 'from-cyan-600 to-blue-600', 'from-rose-600 to-pink-600'];
                 list.push({
                     id: p.id,
+                    peerId: p.peerId,
                     name: p.name || 'Khách mời',
                     rawName: p.name || 'Khách mời',
                     micOn: p.micOn ?? true,
-                    camOn: p.camOn ?? false,
+                    camOn: p.camOn ?? true,
                     screenSharing: p.screenSharing ?? false,
                     handRaised: p.handRaised ?? false,
                     isSpeaking: false,
                     isLocal: false,
+                    isRemoteReal: true,
                     color: gradients[idx % gradients.length]
                 });
             });
@@ -1004,9 +1509,9 @@
             participants.forEach((p) => {
                 const tile = document.createElement('div');
                 tile.id = `tile-${p.id}`;
-                tile.className = `relative w-full h-full min-h-[160px] bg-[#1a1d24] rounded-2xl overflow-hidden border border-gray-800/90 shadow-xl flex items-center justify-center transition-all ${p.isSpeaking && p.micOn ? 'speaking-ring' : ''}`;
+                tile.className = `video-tile bg-[#1a1d24] rounded-2xl overflow-hidden border border-gray-800/90 shadow-xl flex items-center justify-center transition-all ${p.isSpeaking && p.micOn ? 'speaking-ring' : ''}`;
 
-                // Nếu là người dùng hiện tại (Local)
+                // 1. Nếu là người dùng hiện tại (Local)
                 if (p.isLocal) {
                     if (state.screenSharing && state.screenStream) {
                         const vid = document.createElement('video');
@@ -1016,6 +1521,7 @@
                         vid.srcObject = state.screenStream;
                         vid.className = 'w-full h-full object-contain bg-black';
                         tile.appendChild(vid);
+                        vid.play().catch(() => {});
                     } else if (state.camOn && state.localStream && state.localStream.getVideoTracks().length > 0) {
                         const vid = document.createElement('video');
                         vid.autoplay = true;
@@ -1024,12 +1530,48 @@
                         vid.srcObject = state.localStream;
                         vid.className = 'w-full h-full object-cover mirror-video';
                         tile.appendChild(vid);
+                        vid.play().catch(() => {});
+                    } else if (state.camOn) {
+                        // Hiển thị Studio Canvas chuyển động mượt mà khi không có webcam vật lý
+                        const canvas = document.createElement('canvas');
+                        canvas.id = 'canvas-local';
+                        canvas.width = 640;
+                        canvas.height = 360;
+                        canvas.className = 'w-full h-full object-cover';
+                        tile.appendChild(canvas);
                     } else {
                         tile.innerHTML += renderAvatarHTML(p);
                     }
-                } else {
-                    // Thành viên khác hoặc AI
-                    tile.innerHTML += renderAvatarHTML(p);
+                }
+                // 2. Nếu là người dùng thật kết nối qua WebRTC P2P (PeerJS)
+                else if (p.isRemoteReal) {
+                    const remoteStream = p.peerId ? state.remoteMediaStreams[p.peerId] : null;
+                    if (remoteStream && p.camOn) {
+                        const vid = document.createElement('video');
+                        vid.autoplay = true;
+                        vid.playsInline = true;
+                        vid.srcObject = remoteStream;
+                        vid.className = 'w-full h-full object-cover';
+                        tile.appendChild(vid);
+                        vid.play().catch(() => {});
+                    } else {
+                        tile.innerHTML += renderAvatarHTML(p);
+                    }
+                }
+                // 3. Nếu là thành viên AI mô phỏng -> Luôn render luồng video hoạt họa trên thẻ <canvas> khi bật cam
+                else if (p.isAI) {
+                    if (p.camOn) {
+                        const canvas = document.createElement('canvas');
+                        canvas.id = `canvas-${p.id}`;
+                        canvas.width = 640;
+                        canvas.height = 360;
+                        canvas.className = 'w-full h-full object-cover';
+                        tile.appendChild(canvas);
+                        // Vẽ ngay frame đầu tiên để không bị trống
+                        drawAnimatedParticipantCanvas(canvas, p, performance.now());
+                    } else {
+                        tile.innerHTML += renderAvatarHTML(p);
+                    }
                 }
 
                 // Huy hiệu giơ tay góc trái trên
@@ -1062,9 +1604,11 @@
 
                 // Nhãn tên góc trái dưới
                 const nameTag = document.createElement('div');
-                nameTag.className = 'absolute bottom-3 left-3 max-w-[85%] bg-black/60 backdrop-blur-md px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white flex items-center gap-2 border border-white/10 truncate';
+                nameTag.className = 'absolute bottom-3 left-3 max-w-[85%] bg-black/65 backdrop-blur-md px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-white flex items-center gap-2 border border-white/10 truncate';
                 nameTag.innerHTML = `
+                    <span class="w-2 h-2 rounded-full ${p.camOn ? 'bg-emerald-400' : 'bg-gray-500'} shrink-0"></span>
                     <span class="truncate">${p.name}</span>
+                    ${p.role ? `<span class="hidden sm:inline text-[11px] text-gray-300 opacity-80">• ${p.role}</span>` : ''}
                     ${p.screenSharing ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Màn hình</span>' : ''}
                 `;
                 tile.appendChild(nameTag);
@@ -1211,18 +1755,25 @@
                 state.aiPeers = [];
                 return;
             }
-            // Chọn ngẫu nhiên 2-3 đồng nghiệp AI
-            state.aiPeers = AI_PROFILES.map(p => ({ ...p, isSpeaking: false, handRaised: false }));
+            // Hiển thị mặc định đầy đủ Minh Anh, Hoàng Nam, Thảo Vy
+            state.aiPeers = AI_PROFILES.map((p, i) => ({
+                ...p,
+                camOn: true,
+                isSpeaking: i === 0,
+                handRaised: false
+            }));
 
-            // Hiệu ứng luân phiên nói chuyện và tương tác tự nhiên
+            if (state.aiSimulationInterval) clearInterval(state.aiSimulationInterval);
+
+            // Hiệu ứng luân phiên nói chuyện và tương tác tự nhiên (không gọi renderVideoGrid toàn bộ để giữ mượt Canvas)
             state.aiSimulationInterval = setInterval(() => {
                 if (!state.inMeeting || state.aiPeers.length === 0) return;
 
                 // Đặt lại trạng thái nói
                 state.aiPeers.forEach(p => p.isSpeaking = false);
 
-                // 60% cơ hội có 1 người đang phát biểu
-                if (Math.random() > 0.4) {
+                // 75% cơ hội có 1 người đang phát biểu
+                if (Math.random() > 0.25) {
                     const activePeers = state.aiPeers.filter(p => p.micOn);
                     if (activePeers.length > 0) {
                         const speaker = activePeers[Math.floor(Math.random() * activePeers.length)];
@@ -1230,15 +1781,58 @@
                     }
                 }
 
+                // Cập nhật viền sáng speaking-ring trực tiếp lên DOM tile mà không hủy Canvas
+                state.aiPeers.forEach(p => {
+                    const tile = document.getElementById(`tile-${p.id}`);
+                    if (tile) {
+                        tile.classList.toggle('speaking-ring', p.isSpeaking && p.micOn);
+                    }
+                });
+
                 // Thỉnh thoảng AI thả cảm xúc
-                if (Math.random() > 0.85) {
+                if (Math.random() > 0.82) {
                     const peer = state.aiPeers[Math.floor(Math.random() * state.aiPeers.length)];
                     const emojis = ['👍', '👏', '❤️'];
                     spawnFloatingEmoji(emojis[Math.floor(Math.random() * emojis.length)], peer.name);
                 }
+            }, 3000);
+        }
 
-                renderVideoGrid();
-            }, 3200);
+        function addSingleAIPeer() {
+            const idx = state.aiPeers.length;
+            if (idx < AI_PROFILES.length) {
+                const base = AI_PROFILES[idx];
+                state.aiPeers.push({ ...base, camOn: true, isSpeaking: true });
+                showToast(`${base.name} đã tham gia phòng họp`, 'success');
+            } else {
+                const extra = EXTRA_AI_NAMES[(idx - AI_PROFILES.length) % EXTRA_AI_NAMES.length];
+                const newId = 'ai-extra-' + Date.now();
+                state.aiPeers.push({
+                    id: newId,
+                    name: extra.name,
+                    role: extra.role,
+                    color: 'from-indigo-500 to-purple-600',
+                    bgTop: '#1e1b4b',
+                    bgBottom: '#0f172a',
+                    accent: extra.accent,
+                    skin: '#fed7aa',
+                    hair: '#111827',
+                    shirt: extra.shirt,
+                    gender: extra.gender,
+                    micOn: true,
+                    camOn: true,
+                    handRaised: false,
+                    isSpeaking: true,
+                    isAI: true
+                });
+                showToast(`${extra.name} đã tham gia phòng họp`, 'success');
+            }
+            if (!state.aiSimulationInterval) {
+                document.getElementById('toggle-ai-peers').checked = true;
+                startAISimulation();
+            }
+            renderVideoGrid();
+            renderParticipantsList();
         }
 
         // ==========================================
@@ -1278,8 +1872,10 @@
                 document.getElementById('meeting-timer').textContent = `${mins}:${secs}`;
             }, 1000);
 
-            // Khởi chạy AI mô phỏng & Đồng bộ Cloud
+            // Khởi chạy AI mô phỏng, WebRTC P2P & Đồng bộ Cloud
             startAISimulation();
+            setupBroadcastChannel();
+            initWebRTCPeer();
             syncParticipantToCloud();
             subscribeToRoomData();
 
@@ -1306,6 +1902,7 @@
             // Dọn dẹp timers & listeners
             clearInterval(state.timerInterval);
             clearInterval(state.aiSimulationInterval);
+            state.aiSimulationInterval = null;
             clearInterval(state.heartbeatInterval);
             if (state.unsubParticipants) state.unsubParticipants();
             if (state.unsubMessages) state.unsubMessages();
@@ -1317,6 +1914,16 @@
 
             await removeParticipantFromCloud();
 
+            if (state.broadcastChannel) {
+                state.broadcastChannel.close();
+                state.broadcastChannel = null;
+            }
+            if (state.peerInstance) {
+                state.peerInstance.destroy();
+                state.peerInstance = null;
+            }
+            state.activeCalls = {};
+            state.remoteMediaStreams = {};
             state.remoteParticipants = {};
             state.aiPeers = [];
             state.handRaised = false;
@@ -1412,10 +2019,6 @@
             });
 
             document.getElementById('lobby-toggle-cam').addEventListener('click', () => {
-                if (!state.localStream || state.localStream.getVideoTracks().length === 0) {
-                    showToast('Thiết bị không có camera khả dụng', 'warning');
-                    return;
-                }
                 state.camOn = !state.camOn;
                 updateLobbyMediaUI();
             });
@@ -1432,8 +2035,41 @@
                 copyTextToClipboard(state.roomCode, `Đã sao chép mã phòng: ${state.roomCode}`);
             });
 
+            // Mở Modal Mời / Thêm thành viên
+            const openInviteModal = () => {
+                const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+                document.getElementById('modal-invite-link').value = inviteUrl;
+                document.getElementById('invite-modal').classList.remove('hidden');
+            };
+            document.getElementById('btn-top-add-member').addEventListener('click', openInviteModal);
+            document.getElementById('btn-footer-invite').addEventListener('click', openInviteModal);
+            document.getElementById('btn-close-invite-modal').addEventListener('click', () => {
+                document.getElementById('invite-modal').classList.add('hidden');
+            });
+            document.getElementById('btn-modal-copy-link').addEventListener('click', () => {
+                const link = document.getElementById('modal-invite-link').value;
+                copyTextToClipboard(link, 'Đã sao chép liên kết mời họp thật!');
+            });
+            document.getElementById('btn-modal-toggle-ai').addEventListener('click', () => {
+                const checkbox = document.getElementById('toggle-ai-peers');
+                checkbox.checked = !checkbox.checked;
+                if (checkbox.checked) {
+                    startAISimulation();
+                    showToast('Đã bật nhóm thành viên mô phỏng', 'success');
+                } else {
+                    clearInterval(state.aiSimulationInterval);
+                    state.aiSimulationInterval = null;
+                    state.aiPeers = [];
+                    showToast('Đã ẩn thành viên mô phỏng', 'info');
+                }
+                renderVideoGrid();
+                renderParticipantsList();
+            });
+            document.getElementById('btn-modal-add-one-ai').addEventListener('click', addSingleAIPeer);
+            document.getElementById('btn-panel-add-ai').addEventListener('click', addSingleAIPeer);
+
             document.getElementById('btn-panel-invite').addEventListener('click', () => {
-                const inviteText = `Mời bạn tham gia phòng họp VinaMeet!\nMã phòng: ${state.roomCode}\nLiên kết: ${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+                const inviteText = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
                 copyTextToClipboard(inviteText, 'Đã sao chép liên kết mời tham gia!');
             });
 
@@ -1451,14 +2087,12 @@
                 showToast(state.micOn ? 'Đã bật micro' : 'Đã tắt micro', 'info');
             });
 
-            // Bật/Tắt Camera trong phòng
+            // Bật/Tắt Camera trong phòng (hỗ trợ cả webcam vật lý lẫn Camera Studio Canvas)
             document.getElementById('btn-ctrl-cam').addEventListener('click', () => {
-                if (!state.localStream || state.localStream.getVideoTracks().length === 0) {
-                    showToast('Không tìm thấy camera trên thiết bị này', 'warning');
-                    return;
-                }
                 state.camOn = !state.camOn;
-                state.localStream.getVideoTracks().forEach(t => t.enabled = state.camOn);
+                if (state.localStream) {
+                    state.localStream.getVideoTracks().forEach(t => t.enabled = state.camOn);
+                }
                 updateControlButtonsUI();
                 renderVideoGrid();
                 renderParticipantsList();
@@ -1545,6 +2179,7 @@
             document.getElementById('input-room-code').value = roomFromUrl || generateRoomCode();
 
             bindEvents();
+            startGlobalCanvasLoop();
             await initFirebase();
             await initLocalMedia();
         });
