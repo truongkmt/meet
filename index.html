@@ -87,6 +87,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
+            background-color: #1b1f29;
         }
         .grid-1 { grid-template-columns: minmax(0, 1024px); grid-auto-rows: minmax(220px, 1fr); }
         .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(220px, 1fr); }
@@ -96,14 +97,27 @@
 
         @media (max-width: 768px) {
             .video-grid {
+                display: flex !important;
+                flex-wrap: wrap !important;
+                align-content: flex-start !important;
+                justify-content: center !important;
                 gap: 8px;
                 padding: 8px;
+                height: 100% !important;
             }
-            .grid-1 { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(220px, 1fr); }
-            .grid-2 { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(170px, 1fr)); }
-            .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(160px, 1fr)); }
-            .grid-5, .grid-6, .grid-many { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(155px, 1fr); }
-            .video-tile { min-height: 155px; }
+            .video-tile {
+                flex: 1 1 calc(50% - 8px) !important;
+                min-width: calc(50% - 8px) !important;
+                height: calc(50% - 8px) !important;
+                min-height: 165px !important;
+                max-height: 50% !important;
+            }
+            .grid-1 .video-tile {
+                flex: 1 1 100% !important;
+                min-width: 100% !important;
+                height: 100% !important;
+                max-height: 100% !important;
+            }
         }
     </style>
 </head>
@@ -145,10 +159,10 @@
                     <!-- Video thực tế từ Webcam -->
                     <video id="lobby-video" autoplay playsinline muted class="w-full h-full object-cover mirror-video hidden"></video>
                     <!-- Canvas Camera ảo nếu thiết bị không có webcam -->
-                    <canvas id="lobby-canvas" width="640" height="360" class="w-full h-full object-cover hidden"></canvas>
+                    <canvas id="lobby-canvas" width="640" height="360" class="w-full h-full object-cover"></canvas>
                     
                     <!-- Khung Avatar thay thế khi tắt Camera -->
-                    <div id="lobby-avatar-placeholder" class="flex flex-col items-center justify-center gap-3 p-6 text-center">
+                    <div id="lobby-avatar-placeholder" class="hidden flex flex-col items-center justify-center gap-3 p-6 text-center">
                         <div id="lobby-avatar-circle" class="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-2xl sm:text-3xl font-bold text-white shadow-xl">
                             B
                         </div>
@@ -449,6 +463,9 @@
             heartbeatInterval: null,
             peerInstance: null,
             peerId: null,
+            hostPeer: null,
+            hostConnections: {},
+            clientHostConn: null,
             activeCalls: {},
             remoteMediaStreams: {},
             broadcastChannel: null,
@@ -460,46 +477,45 @@
         };
 
         // ---------------------------------------------------------
-        // 2. KHỞI TẠO FIREBASE (NẾU CÓ CẤU HÌNH MÔI TRƯỜNG)
+        // 2. KHỞI TẠO FIREBASE CLOUD SYNC (AN TOÀN KHI CHẠY ĐỘC LẬP)
         // ---------------------------------------------------------
-        let db = null;
+        let app = null;
         let auth = null;
-        let isFirebaseReady = false;
+        let db = null;
         let currentUser = null;
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'vinameet-default';
+        let isFirebaseReady = false;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'vinameet-default-app';
 
-        async function initFirebase() {
+        function initFirebase() {
             try {
                 if (typeof __firebase_config !== 'undefined' && __firebase_config) {
                     const firebaseConfig = JSON.parse(__firebase_config);
-                    const app = initializeApp(firebaseConfig);
+                    app = initializeApp(firebaseConfig);
                     auth = getAuth(app);
                     db = getFirestore(app);
-
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await signInWithCustomToken(auth, __initial_auth_token);
-                    } else {
-                        await signInAnonymously(auth);
-                    }
+                    isFirebaseReady = true;
 
                     onAuthStateChanged(auth, (user) => {
-                        if (user) {
-                            currentUser = user;
-                            isFirebaseReady = true;
-                            if (state.meetingStartTime) {
-                                subscribeToRoomData();
-                                syncParticipantToCloud();
-                            }
+                        currentUser = user;
+                        if (user && state.roomCode) {
+                            subscribeToRoomData();
+                            syncParticipantToCloud();
                         }
                     });
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        signInWithCustomToken(auth, __initial_auth_token).catch(() => signInAnonymously(auth));
+                    } else {
+                        signInAnonymously(auth).catch(() => {});
+                    }
                 }
-            } catch (err) {
-                console.warn("Chạy ở chế độ P2P/Local:", err);
+            } catch (e) {
+                isFirebaseReady = false;
             }
         }
 
         // ---------------------------------------------------------
-        // 3. CÁC HÀM TIỆN ÍCH CƠ BẢN (UTILITY FUNCTIONS)
+        // 3. HÀM TIỆN ÍCH (UTILITIES, TOAST, AUDIO, EMOJI)
         // ---------------------------------------------------------
         function generateRoomCode() {
             const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
@@ -507,9 +523,16 @@
             return `${part(3)}-${part(4)}-${part(3)}`;
         }
 
+        window.generateNewRoomCode = function () {
+            const code = generateRoomCode();
+            document.getElementById('room-code-input').value = code;
+            showToast(`Đã tạo mã phòng mới: ${code}`, 'info');
+        };
+
         function getInitials(name) {
             if (!name) return 'B';
-            const parts = name.trim().split(/\s+/);
+            const clean = name.replace(/\(Bạn\)/g, '').trim();
+            const parts = clean.split(/\s+/);
             if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
             return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
         }
@@ -519,9 +542,9 @@
             if (!container) return;
             const toast = document.createElement('div');
             const colors = {
-                info: 'bg-gray-800 border-gray-700 text-white',
+                info: 'bg-[#1e2330] border-blue-500/40 text-gray-100',
                 success: 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200',
-                warning: 'bg-amber-950/90 border-amber-500/40 text-amber-200'
+                warn: 'bg-amber-950/90 border-amber-500/40 text-amber-200'
             };
             toast.className = `px-4 py-2.5 rounded-xl border shadow-xl text-xs sm:text-sm font-medium backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
             toast.textContent = message;
@@ -534,34 +557,35 @@
         }
 
         function copyTextToClipboard(text) {
-            const tempInput = document.createElement('textarea');
-            tempInput.value = text;
-            tempInput.style.position = 'fixed';
-            tempInput.style.opacity = '0';
-            document.body.appendChild(tempInput);
-            tempInput.select();
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
             try {
                 document.execCommand('copy');
-                showToast('Đã sao chép liên kết mời họp!', 'success');
+                showToast('Đã sao chép liên kết phòng họp!', 'success');
             } catch (e) {
-                showToast('Không thể sao chép tự động.', 'warning');
+                showToast('Không thể tự động sao chép, vui lòng sao chép thủ công.', 'warn');
             }
-            document.body.removeChild(tempInput);
+            document.body.removeChild(textarea);
         }
 
         function spawnFloatingEmoji(emoji) {
             const el = document.createElement('div');
             el.className = 'floating-emoji';
             el.textContent = emoji;
-            el.style.left = `${25 + Math.random() * 50}%`;
+            el.style.left = `${15 + Math.random() * 70}%`;
             document.body.appendChild(el);
-            setTimeout(() => el.remove(), 2400);
+            setTimeout(() => el.remove(), 2500);
         }
 
         function playTone(freq = 520, duration = 0.08) {
             try {
-                if (typeof Tone !== 'undefined' && Tone.context.state === 'running') {
-                    const synth = new Tone.Synth({ volume: -18 }).toDestination();
+                if (typeof Tone !== 'undefined' && Tone.context && Tone.context.state === 'running') {
+                    const synth = new Tone.Synth().toDestination();
+                    synth.volume.value = -16;
                     synth.triggerAttackRelease(freq, duration);
                 }
             } catch (e) {}
@@ -570,150 +594,68 @@
         // ---------------------------------------------------------
         // 4. CAMERA THỰC TẾ & CAMERA STUDIO ẢO (CANVAS FALLBACK)
         // ---------------------------------------------------------
-        function setupVirtualCameraCanvas() {
-            const canvas = document.getElementById('lobby-canvas');
-            if (!canvas) return;
-            const ctx = canvas.getContext('2d');
-            let frame = 0;
-
-            function draw() {
-                frame++;
-                const w = canvas.width;
-                const h = canvas.height;
-
-                // Nền gradient phòng làm việc hiện đại
-                const grad = ctx.createLinearGradient(0, 0, w, h);
-                grad.addColorStop(0, '#1e293b');
-                grad.addColorStop(1, '#0f172a');
-                ctx.fillStyle = grad;
-                ctx.fillRect(0, 0, w, h);
-
-                // Vòng sáng trang trí
-                ctx.fillStyle = 'rgba(59, 130, 246, 0.12)';
-                ctx.beginPath();
-                ctx.arc(w * 0.5, h * 0.45, 110 + Math.sin(frame * 0.04) * 6, 0, Math.PI * 2);
-                ctx.fill();
-
-                // Vẽ nhân vật đại diện chuyển động nhẹ
-                const bobY = Math.sin(frame * 0.05) * 4;
-                // Vai áo
-                ctx.fillStyle = '#3b82f6';
-                ctx.beginPath();
-                ctx.ellipse(w * 0.5, h * 0.88 + bobY, 95, 70, 0, Math.PI, 0);
-                ctx.fill();
-
-                // Khuôn mặt
-                ctx.fillStyle = '#fbd38d';
-                ctx.beginPath();
-                ctx.arc(w * 0.5, h * 0.46 + bobY, 48, 0, Math.PI * 2);
-                ctx.fill();
-
-                // Tóc
-                ctx.fillStyle = '#1e293b';
-                ctx.beginPath();
-                ctx.arc(w * 0.5, h * 0.42 + bobY, 50, Math.PI, 0);
-                ctx.fill();
-
-                // Mắt (nháy mắt tự nhiên)
-                const isBlinking = (frame % 150) < 6;
-                ctx.fillStyle = '#1e293b';
-                if (isBlinking) {
-                    ctx.fillRect(w * 0.5 - 22, h * 0.45 + bobY, 12, 2);
-                    ctx.fillRect(w * 0.5 + 10, h * 0.45 + bobY, 12, 2);
-                } else {
-                    ctx.beginPath();
-                    ctx.arc(w * 0.5 - 16, h * 0.45 + bobY, 4.5, 0, Math.PI * 2);
-                    ctx.arc(w * 0.5 + 16, h * 0.45 + bobY, 4.5, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-
-                // Miệng cười
-                ctx.strokeStyle = '#9b2c2c';
-                ctx.lineWidth = 3;
-                ctx.beginPath();
-                ctx.arc(w * 0.5, h * 0.51 + bobY, 14, 0.15 * Math.PI, 0.85 * Math.PI);
-                ctx.stroke();
-
-                // Nhãn Studio Cam
-                ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
-                ctx.fillRect(14, 14, 130, 26);
-                ctx.fillStyle = '#60a5fa';
-                ctx.font = '600 12px Inter, sans-serif';
-                ctx.fillText('● Camera Studio', 24, 31);
-
-                requestAnimationFrame(draw);
-            }
-            draw();
-
-            if (canvas.captureStream) {
-                state.virtualStream = canvas.captureStream(24);
-            }
-        }
-
         async function initLobbyDevices() {
             setupVirtualCameraCanvas();
+            const videoEl = document.getElementById('lobby-video');
+            const canvasEl = document.getElementById('lobby-canvas');
+
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 } },
-                    audio: true
-                });
-                state.localStream = stream;
-                const lobbyVideo = document.getElementById('lobby-video');
-                lobbyVideo.srcObject = stream;
-                lobbyVideo.classList.remove('hidden');
-                document.getElementById('lobby-canvas').classList.add('hidden');
-                document.getElementById('lobby-avatar-placeholder').classList.add('hidden');
-                setupAudioLevelMeter(stream);
-            } catch (err) {
-                // Nếu không có camera/mic vật lý hoặc bị chặn quyền, dùng Camera Studio ảo để vẫn hiển thị hình ảnh
-                state.localStream = null;
-                if (state.camOn) {
-                    document.getElementById('lobby-canvas').classList.remove('hidden');
-                    document.getElementById('lobby-avatar-placeholder').classList.add('hidden');
+                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 } },
+                        audio: true
+                    });
+                    state.localStream = stream;
+                    if (stream.getVideoTracks().length > 0 && videoEl) {
+                        videoEl.srcObject = stream;
+                        videoEl.classList.remove('hidden');
+                        if (canvasEl) canvasEl.classList.add('hidden');
+                    }
+                    setupAudioMeter(stream);
                 }
-                document.getElementById('device-hint').textContent = 'Đang dùng Camera Studio ảo (thiết bị chưa cấp quyền Webcam vật lý).';
+            } catch (err) {
+                if (canvasEl) canvasEl.classList.remove('hidden');
+                if (videoEl) videoEl.classList.add('hidden');
             }
-            updateLobbyControlUI();
+            updateLobbyPreviewUI();
         }
 
-        function setupAudioLevelMeter(stream) {
+        function setupAudioMeter(stream) {
             try {
-                const audioTracks = stream.getAudioTracks();
-                if (!audioTracks.length) return;
+                if (!stream || stream.getAudioTracks().length === 0) return;
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                state.audioContext = new AudioCtx();
-                const source = state.audioContext.createMediaStreamSource(stream);
-                state.analyser = state.audioContext.createAnalyser();
-                state.analyser.fftSize = 64;
-                source.connect(state.analyser);
+                const ctx = new AudioCtx();
+                const source = ctx.createMediaStreamSource(stream);
+                const analyser = ctx.createAnalyser();
+                analyser.fftSize = 64;
+                source.connect(analyser);
+                state.audioContext = ctx;
+                state.analyser = analyser;
 
-                const dataArray = new Uint8Array(state.analyser.frequencyBinCount);
-                function checkVolume() {
+                const dataArray = new Uint8Array(analyser.frequencyBinCount);
+                const bar1 = document.getElementById('mic-bar-1');
+                const bar2 = document.getElementById('mic-bar-2');
+                const bar3 = document.getElementById('mic-bar-3');
+
+                function monitor() {
                     if (!state.analyser) return;
-                    state.analyser.getByteFrequencyData(dataArray);
+                    analyser.getByteFrequencyData(dataArray);
                     const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
-                    const active = state.micOn && avg > 18;
+                    const active = state.micOn && avg > 14;
+                    state.isSpeaking = active;
 
-                    // Cập nhật 3 thanh đo ở Lobby
-                    const b1 = document.getElementById('mic-bar-1');
-                    const b2 = document.getElementById('mic-bar-2');
-                    const b3 = document.getElementById('mic-bar-3');
-                    if (b1 && b2 && b3) {
-                        b1.style.backgroundColor = (state.micOn && avg > 10) ? '#10b981' : '#4b5563';
-                        b2.style.backgroundColor = (state.micOn && avg > 24) ? '#10b981' : '#4b5563';
-                        b3.style.backgroundColor = (state.micOn && avg > 40) ? '#10b981' : '#4b5563';
+                    if (bar1 && bar2 && bar3) {
+                        bar1.className = `w-1.5 h-2 rounded-full transition-all duration-75 ${state.micOn && avg > 8 ? 'bg-emerald-400' : 'bg-gray-600'}`;
+                        bar2.className = `w-1.5 h-3 rounded-full transition-all duration-75 ${state.micOn && avg > 18 ? 'bg-emerald-400' : 'bg-gray-600'}`;
+                        bar3.className = `w-1.5 h-4 rounded-full transition-all duration-75 ${state.micOn && avg > 30 ? 'bg-emerald-400' : 'bg-gray-600'}`;
                     }
-
-                    if (state.isSpeaking !== active) {
-                        state.isSpeaking = active;
-                        const myTile = document.getElementById(`tile-${state.userId}`);
-                        if (myTile) {
-                            myTile.classList.toggle('speaking-ring', active);
-                        }
+                    const myTile = document.getElementById(`tile-${state.userId}`);
+                    if (myTile) {
+                        myTile.classList.toggle('speaking-ring', active);
                     }
-                    requestAnimationFrame(checkVolume);
+                    requestAnimationFrame(monitor);
                 }
-                checkVolume();
+                monitor();
             } catch (e) {}
         }
 
@@ -723,38 +665,44 @@
             return state.virtualStream;
         }
 
-        function updateLobbyControlUI() {
-            const micBtn = document.getElementById('lobby-toggle-mic');
-            const camBtn = document.getElementById('lobby-toggle-cam');
+        function updateLobbyPreviewUI() {
+            const videoEl = document.getElementById('lobby-video');
+            const canvasEl = document.getElementById('lobby-canvas');
+            const avatarEl = document.getElementById('lobby-avatar-placeholder');
+            const btnMic = document.getElementById('lobby-toggle-mic');
+            const btnCam = document.getElementById('lobby-toggle-cam');
             const micBadge = document.getElementById('lobby-mic-badge');
-            const lobbyVideo = document.getElementById('lobby-video');
-            const lobbyCanvas = document.getElementById('lobby-canvas');
-            const avatarBox = document.getElementById('lobby-avatar-placeholder');
-
-            micBtn.className = state.micOn
-                ? 'p-3.5 rounded-full bg-gray-800/90 hover:bg-gray-700 text-white border border-gray-700 transition-all shadow-lg'
-                : 'p-3.5 rounded-full bg-red-600 hover:bg-red-500 text-white border border-red-500 transition-all shadow-lg';
-            micBtn.innerHTML = `<i data-lucide="${state.micOn ? 'mic' : 'mic-off'}" class="w-5 h-5"></i>`;
-            micBadge.innerHTML = `<i data-lucide="${state.micOn ? 'mic' : 'mic-off'}" class="w-3.5 h-3.5 ${state.micOn ? 'text-emerald-400' : 'text-red-400'}"></i>`;
-
-            camBtn.className = state.camOn
-                ? 'p-3.5 rounded-full bg-gray-800/90 hover:bg-gray-700 text-white border border-gray-700 transition-all shadow-lg'
-                : 'p-3.5 rounded-full bg-red-600 hover:bg-red-500 text-white border border-red-500 transition-all shadow-lg';
-            camBtn.innerHTML = `<i data-lucide="${state.camOn ? 'video' : 'video-off'}" class="w-5 h-5"></i>`;
 
             if (state.camOn) {
-                avatarBox.classList.add('hidden');
+                avatarEl.classList.add('hidden');
                 if (state.localStream && state.localStream.getVideoTracks().length > 0) {
-                    lobbyVideo.classList.remove('hidden');
-                    lobbyCanvas.classList.add('hidden');
+                    videoEl.classList.remove('hidden');
+                    canvasEl.classList.add('hidden');
                 } else {
-                    lobbyCanvas.classList.remove('hidden');
-                    lobbyVideo.classList.add('hidden');
+                    canvasEl.classList.remove('hidden');
+                    videoEl.classList.add('hidden');
                 }
             } else {
-                lobbyVideo.classList.add('hidden');
-                lobbyCanvas.classList.add('hidden');
-                avatarBox.classList.remove('hidden');
+                videoEl.classList.add('hidden');
+                canvasEl.classList.add('hidden');
+                avatarEl.classList.remove('hidden');
+            }
+
+            if (btnMic) {
+                btnMic.className = state.micOn
+                    ? 'p-3.5 rounded-full bg-gray-800/90 hover:bg-gray-700 text-white border border-gray-700 transition-all shadow-lg'
+                    : 'p-3.5 rounded-full bg-red-600 hover:bg-red-500 text-white border border-red-500 transition-all shadow-lg';
+                btnMic.innerHTML = `<i data-lucide="${state.micOn ? 'mic' : 'mic-off'}" class="w-5 h-5"></i>`;
+            }
+            if (btnCam) {
+                btnCam.className = state.camOn
+                    ? 'p-3.5 rounded-full bg-gray-800/90 hover:bg-gray-700 text-white border border-gray-700 transition-all shadow-lg'
+                    : 'p-3.5 rounded-full bg-red-600 hover:bg-red-500 text-white border border-red-500 transition-all shadow-lg';
+                btnCam.innerHTML = `<i data-lucide="${state.camOn ? 'video' : 'video-off'}" class="w-5 h-5"></i>`;
+            }
+            if (micBadge) {
+                micBadge.className = state.micOn ? 'text-emerald-400 flex items-center' : 'text-red-400 flex items-center';
+                micBadge.innerHTML = `<i data-lucide="${state.micOn ? 'mic' : 'mic-off'}" class="w-3.5 h-3.5"></i>`;
             }
             lucide.createIcons();
         }
@@ -764,7 +712,7 @@
             if (state.localStream) {
                 state.localStream.getAudioTracks().forEach(t => t.enabled = state.micOn);
             }
-            updateLobbyControlUI();
+            updateLobbyPreviewUI();
         };
 
         window.toggleLobbyCam = function () {
@@ -772,182 +720,306 @@
             if (state.localStream) {
                 state.localStream.getVideoTracks().forEach(t => t.enabled = state.camOn);
             }
-            updateLobbyControlUI();
-        };
-
-        window.generateNewRoomCode = function () {
-            const code = generateRoomCode();
-            document.getElementById('room-code-input').value = code;
-            showToast(`Đã tạo mã phòng mới: ${code}`, 'info');
+            updateLobbyPreviewUI();
         };
 
         // ---------------------------------------------------------
-        // 5. ĐỒNG NGHỆP AI MÔ PHỎNG CÓ VIDEO CANVAS ĐỘNG
+        // 5. ĐỒNG NGHIỆP AI HOẠT HỌA (ANIMATED BOT PARTICIPANTS)
         // ---------------------------------------------------------
         function initDemoBots() {
             if (!state.includeBots) {
                 state.botParticipants = [];
+                if (state.botSimulationInterval) clearInterval(state.botSimulationInterval);
                 return;
             }
             state.botParticipants = [
-                {
-                    id: 'bot_minhanh',
-                    name: 'Minh Anh (Product)',
-                    role: 'Quản lý sản phẩm',
-                    color: '#8b5cf6',
-                    skin: '#fde68a',
-                    shirt: '#7c3aed',
-                    micOn: true,
-                    camOn: true,
-                    handRaised: false,
-                    isSpeaking: true,
-                    isBot: true
-                },
-                {
-                    id: 'bot_hoangnam',
-                    name: 'Hoàng Nam (Tech Lead)',
-                    role: 'Kỹ sư trưởng',
-                    color: '#10b981',
-                    skin: '#fbd38d',
-                    shirt: '#059669',
-                    micOn: true,
-                    camOn: true,
-                    handRaised: false,
-                    isSpeaking: false,
-                    isBot: true
-                },
-                {
-                    id: 'bot_thaovy',
-                    name: 'Thảo Vy (Designer)',
-                    role: 'Thiết kế UI/UX',
-                    color: '#f59e0b',
-                    skin: '#fed7aa',
-                    shirt: '#d97706',
-                    micOn: false,
-                    camOn: true,
-                    handRaised: true,
-                    isSpeaking: false,
-                    isBot: true
-                }
+                { id: 'bot_1', name: 'Minh Anh', role: 'Product Lead', micOn: true, camOn: true, handRaised: false, isSpeaking: true, isBot: true, color: '#6366f1', hair: '#1e1b4b', bg1: '#1e1b4b', bg2: '#312e81', seed: 1.2 },
+                { id: 'bot_2', name: 'Hoàng Nam', role: 'Tech Lead', micOn: false, camOn: true, handRaised: false, isSpeaking: false, isBot: true, color: '#0ea5e9', hair: '#0f172a', bg1: '#0f172a', bg2: '#1e3a5f', seed: 2.7 },
+                { id: 'bot_3', name: 'Thảo Vy', role: 'UX Designer', micOn: true, camOn: true, handRaised: false, isSpeaking: false, isBot: true, color: '#ec4899', hair: '#3b0764', bg1: '#2e1065', bg2: '#4c1d95', seed: 4.1 }
             ];
+
+            if (state.botSimulationInterval) clearInterval(state.botSimulationInterval);
+            state.botSimulationInterval = setInterval(() => {
+                if (!state.includeBots || state.botParticipants.length === 0) return;
+                const activeIdx = Math.floor(Math.random() * state.botParticipants.length);
+                state.botParticipants.forEach((b, idx) => {
+                    b.isSpeaking = idx === activeIdx;
+                    if (idx === activeIdx) b.micOn = true;
+                    const tile = document.getElementById(`tile-${b.id}`);
+                    if (tile) tile.classList.toggle('speaking-ring', b.isSpeaking);
+                });
+            }, 4000);
+        }
+
+        function drawBotFrame(bot, canvas, frame) {
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+            const t = frame * 0.08 + bot.seed;
+
+            const grad = ctx.createLinearGradient(0, 0, w, h);
+            grad.addColorStop(0, bot.bg1);
+            grad.addColorStop(1, bot.bg2);
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.fillStyle = 'rgba(255,255,255,0.06)';
+            ctx.fillRect(28, 24, 96, 60);
+            ctx.fillRect(w - 110, 34, 72, 110);
+
+            const bobY = Math.sin(t) * 3.5;
+            ctx.fillStyle = bot.color;
+            ctx.beginPath();
+            ctx.ellipse(w * 0.5, h * 0.9 + bobY, 76, 56, 0, Math.PI, 0);
+            ctx.fill();
+
+            ctx.fillStyle = '#fde68a';
+            ctx.beginPath();
+            ctx.arc(w * 0.5, h * 0.46 + bobY, 36, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = bot.hair;
+            ctx.beginPath();
+            ctx.arc(w * 0.5, h * 0.42 + bobY, 38, Math.PI, 0);
+            ctx.fill();
+
+            const blink = Math.floor(frame + bot.seed * 20) % 100 < 4;
+            ctx.fillStyle = '#0f172a';
+            if (blink) {
+                ctx.fillRect(w * 0.5 - 17, h * 0.45 + bobY, 8, 2);
+                ctx.fillRect(w * 0.5 + 9, h * 0.45 + bobY, 8, 2);
+            } else {
+                ctx.beginPath();
+                ctx.arc(w * 0.5 - 12, h * 0.45 + bobY, 3.5, 0, Math.PI * 2);
+                ctx.arc(w * 0.5 + 12, h * 0.45 + bobY, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            if (bot.isSpeaking) {
+                const mouthOpen = 3 + Math.abs(Math.sin(frame * 0.35 + bot.seed)) * 6;
+                ctx.fillStyle = '#991b1b';
+                ctx.beginPath();
+                ctx.ellipse(w * 0.5, h * 0.53 + bobY, 8, mouthOpen, 0, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                ctx.strokeStyle = '#991b1b';
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.arc(w * 0.5, h * 0.51 + bobY, 10, 0.15 * Math.PI, 0.85 * Math.PI);
+                ctx.stroke();
+            }
         }
 
         function startBotAnimationLoop() {
-            let tick = 0;
-            function animateBots() {
-                if (!state.meetingStartTime) return;
-                tick++;
-
-                state.botParticipants.forEach((bot, idx) => {
-                    const canvas = document.getElementById(`bot-canvas-${bot.id}`);
-                    if (!canvas) return;
-                    const ctx = canvas.getContext('2d');
-                    const w = canvas.width;
-                    const h = canvas.height;
-
-                    // Nền phòng họp
-                    const bg = ctx.createLinearGradient(0, 0, w, h);
-                    bg.addColorStop(0, '#1e2433');
-                    bg.addColorStop(1, '#121620');
-                    ctx.fillStyle = bg;
-                    ctx.fillRect(0, 0, w, h);
-
-                    // Hiệu ứng sóng âm thanh phía sau nếu bot đang nói
-                    if (bot.isSpeaking) {
-                        ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
-                        ctx.lineWidth = 3;
-                        ctx.beginPath();
-                        ctx.arc(w * 0.5, h * 0.46, 56 + Math.sin(tick * 0.25) * 8, 0, Math.PI * 2);
-                        ctx.stroke();
-                    }
-
-                    const offset = Math.sin((tick + idx * 25) * 0.05) * 3.5;
-
-                    // Vai áo
-                    ctx.fillStyle = bot.shirt;
-                    ctx.beginPath();
-                    ctx.ellipse(w * 0.5, h * 0.88 + offset, 76, 55, 0, Math.PI, 0);
-                    ctx.fill();
-
-                    // Đầu
-                    ctx.fillStyle = bot.skin;
-                    ctx.beginPath();
-                    ctx.arc(w * 0.5, h * 0.46 + offset, 38, 0, Math.PI * 2);
-                    ctx.fill();
-
-                    // Tóc
-                    ctx.fillStyle = idx === 1 ? '#1f2937' : '#312e81';
-                    ctx.beginPath();
-                    ctx.arc(w * 0.5, h * 0.42 + offset, 40, Math.PI, 0);
-                    ctx.fill();
-
-                    // Mắt
-                    const blink = ((tick + idx * 40) % 140) < 5;
-                    ctx.fillStyle = '#111827';
-                    if (blink) {
-                        ctx.fillRect(w * 0.5 - 17, h * 0.45 + offset, 9, 2);
-                        ctx.fillRect(w * 0.5 + 8, h * 0.45 + offset, 9, 2);
-                    } else {
-                        ctx.beginPath();
-                        ctx.arc(w * 0.5 - 12, h * 0.45 + offset, 3.5, 0, Math.PI * 2);
-                        ctx.arc(w * 0.5 + 12, h * 0.45 + offset, 3.5, 0, Math.PI * 2);
-                        ctx.fill();
-                    }
-
-                    // Miệng (mấp máy theo nhịp nói)
-                    ctx.fillStyle = '#991b1b';
-                    if (bot.isSpeaking) {
-                        const mouthOpen = Math.abs(Math.sin(tick * 0.35)) * 7 + 2;
-                        ctx.beginPath();
-                        ctx.ellipse(w * 0.5, h * 0.52 + offset, 8, mouthOpen, 0, 0, Math.PI * 2);
-                        ctx.fill();
-                    } else {
-                        ctx.strokeStyle = '#991b1b';
-                        ctx.lineWidth = 2.5;
-                        ctx.beginPath();
-                        ctx.arc(w * 0.5, h * 0.50 + offset, 10, 0.2 * Math.PI, 0.8 * Math.PI);
-                        ctx.stroke();
+            if (state.canvasAnimFrame) cancelAnimationFrame(state.canvasAnimFrame);
+            let frame = 0;
+            function renderBots() {
+                frame++;
+                state.botParticipants.forEach(bot => {
+                    if (bot.camOn) {
+                        const c = document.getElementById(`bot-canvas-${bot.id}`);
+                        if (c) drawBotFrame(bot, c, frame);
                     }
                 });
-
-                state.canvasAnimFrame = requestAnimationFrame(animateBots);
+                state.canvasAnimFrame = requestAnimationFrame(renderBots);
             }
-            state.canvasAnimFrame = requestAnimationFrame(animateBots);
+            renderBots();
+        }
 
-            // Luân phiên người nói & phản hồi trò chuyện tự nhiên
-            state.botSimulationInterval = setInterval(() => {
-                if (!state.botParticipants.length) return;
-                state.botParticipants.forEach(b => b.isSpeaking = false);
-                const speakerIdx = Math.floor(Math.random() * state.botParticipants.length);
-                const speaker = state.botParticipants[speakerIdx];
-                if (speaker && speaker.micOn) {
-                    speaker.isSpeaking = true;
+        function drawVirtualStudioFrame(canvas, labelText = '● Camera Studio') {
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+            const frame = Math.floor(Date.now() / 40);
+
+            const grad = ctx.createLinearGradient(0, 0, w, h);
+            grad.addColorStop(0, '#1e293b');
+            grad.addColorStop(1, '#0f172a');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.14)';
+            ctx.beginPath();
+            ctx.arc(w * 0.5, h * 0.45, 95 + Math.sin(frame * 0.08) * 6, 0, Math.PI * 2);
+            ctx.fill();
+
+            const bobY = Math.sin(frame * 0.1) * 4;
+            ctx.fillStyle = '#3b82f6';
+            ctx.beginPath();
+            ctx.ellipse(w * 0.5, h * 0.88 + bobY, 85, 62, 0, Math.PI, 0);
+            ctx.fill();
+
+            ctx.fillStyle = '#fbd38d';
+            ctx.beginPath();
+            ctx.arc(w * 0.5, h * 0.46 + bobY, 42, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(w * 0.5, h * 0.42 + bobY, 44, Math.PI, 0);
+            ctx.fill();
+
+            const isBlinking = (frame % 110) < 5;
+            ctx.fillStyle = '#1e293b';
+            if (isBlinking) {
+                ctx.fillRect(w * 0.5 - 20, h * 0.45 + bobY, 10, 2);
+                ctx.fillRect(w * 0.5 + 10, h * 0.45 + bobY, 10, 2);
+            } else {
+                ctx.beginPath();
+                ctx.arc(w * 0.5 - 14, h * 0.45 + bobY, 4, 0, Math.PI * 2);
+                ctx.arc(w * 0.5 + 14, h * 0.45 + bobY, 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.strokeStyle = '#9b2c2c';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(w * 0.5, h * 0.51 + bobY, 12, 0.15 * Math.PI, 0.85 * Math.PI);
+            ctx.stroke();
+
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+            ctx.fillRect(12, 12, 124, 24);
+            ctx.fillStyle = '#60a5fa';
+            ctx.font = '600 11px Inter, sans-serif';
+            ctx.fillText(labelText, 20, 28);
+        }
+
+        function setupVirtualCameraCanvas() {
+            const lobbyCanvas = document.getElementById('lobby-canvas');
+            function loop() {
+                if (lobbyCanvas && !lobbyCanvas.classList.contains('hidden')) {
+                    drawVirtualStudioFrame(lobbyCanvas, '● Camera Studio');
                 }
-                renderVideoGrid();
-            }, 3500);
+                const localMeetingCanvas = document.getElementById(`local-studio-canvas-${state.userId}`);
+                if (localMeetingCanvas) {
+                    drawVirtualStudioFrame(localMeetingCanvas, '● Camera Studio');
+                }
+                requestAnimationFrame(loop);
+            }
+            loop();
+
+            try {
+                if (lobbyCanvas && typeof lobbyCanvas.captureStream === 'function') {
+                    state.virtualStream = lobbyCanvas.captureStream(20);
+                }
+            } catch (e) {
+                state.virtualStream = null;
+            }
         }
 
         // ---------------------------------------------------------
-        // 6. KẾT NỐI ĐA NGƯỜI DÙNG (WEBRTC PEERJS + BROADCAST + CLOUD)
+        // 6. KẾT NỐI ĐA NGƯỜI DÙNG (WEBRTC PEERJS ROOM MESH + CLOUD)
         // ---------------------------------------------------------
+        function getLocalUserPayload() {
+            return {
+                id: state.userId,
+                peerId: state.peerId,
+                name: state.userName,
+                micOn: state.micOn,
+                camOn: state.camOn,
+                screenSharing: state.screenSharing,
+                handRaised: state.handRaised,
+                lastSeen: Date.now()
+            };
+        }
+
+        function initRoomHostRelay(roomHostId, iceServers) {
+            try {
+                const hostPeer = new Peer(roomHostId, { debug: 0, config: { iceServers } });
+                state.hostPeer = hostPeer;
+
+                hostPeer.on('connection', (conn) => {
+                    state.hostConnections[conn.peer] = conn;
+                    conn.on('data', (data) => {
+                        if (!data) return;
+                        if (data.type === 'hello' || data.type === 'sync') {
+                            if (data.user && data.user.id !== state.userId) {
+                                const isNew = !state.remoteParticipants[data.user.id];
+                                state.remoteParticipants[data.user.id] = data.user;
+                                if (isNew) {
+                                    showToast(`${data.user.name} đã vào phòng họp`, 'info');
+                                }
+                                renderVideoGrid();
+                                renderParticipantsList();
+                            }
+                            const roster = [getLocalUserPayload(), ...Object.values(state.remoteParticipants)];
+                            Object.values(state.hostConnections).forEach(c => {
+                                if (c.open) c.send({ type: 'roster', roster });
+                            });
+                        } else if (data.type === 'chat' || data.type === 'reaction') {
+                            if (data.type === 'chat') appendChatMessage(data.chat);
+                            if (data.type === 'reaction') spawnFloatingEmoji(data.emoji);
+                            Object.values(state.hostConnections).forEach(c => {
+                                if (c.open && c.peer !== conn.peer) c.send(data);
+                            });
+                        }
+                    });
+                    conn.on('close', () => {
+                        delete state.hostConnections[conn.peer];
+                    });
+                });
+
+                hostPeer.on('error', () => {
+                    // Đã có thiết bị khác làm chủ phòng, tự động kết nối tới chủ phòng đó
+                    connectToRoomHost(roomHostId);
+                });
+            } catch (e) {}
+        }
+
+        function connectToRoomHost(roomHostId) {
+            if (!state.peerInstance) return;
+            try {
+                const conn = state.peerInstance.connect(roomHostId, { reliable: true });
+                state.clientHostConn = conn;
+                conn.on('open', () => {
+                    conn.send({ type: 'hello', user: getLocalUserPayload() });
+                });
+                conn.on('data', (data) => {
+                    if (!data) return;
+                    if (data.type === 'roster' && Array.isArray(data.roster)) {
+                        data.roster.forEach(u => {
+                            if (u.id !== state.userId) {
+                                state.remoteParticipants[u.id] = u;
+                                if (u.peerId && state.peerId && u.peerId !== state.peerId && !state.activeCalls[u.peerId]) {
+                                    callRemotePeer(u.peerId);
+                                }
+                            }
+                        });
+                        renderVideoGrid();
+                        renderParticipantsList();
+                    } else if (data.type === 'chat') {
+                        appendChatMessage(data.chat);
+                    } else if (data.type === 'reaction') {
+                        spawnFloatingEmoji(data.emoji);
+                    }
+                });
+            } catch (e) {}
+        }
+
         function initWebRTCPeer() {
             if (typeof Peer === 'undefined') return;
             try {
-                const cleanPeerId = `vm-${state.roomCode.replace(/[^a-z0-9]/g, '')}-${state.userId}`;
+                const cleanRoom = state.roomCode.replace(/[^a-z0-9]/g, '');
+                const cleanPeerId = `vm-${cleanRoom}-${state.userId}`;
+                const roomHostId = `vm-host-${cleanRoom}`;
+                const iceServers = [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    { urls: 'stun:stun2.l.google.com:19302' }
+                ];
+
                 const peer = new Peer(cleanPeerId, {
                     debug: 0,
-                    config: {
-                        iceServers: [
-                            { urls: 'stun:stun.l.google.com:19302' },
-                            { urls: 'stun:stun1.l.google.com:19302' },
-                            { urls: 'stun:stun2.l.google.com:19302' }
-                        ]
-                    }
+                    config: { iceServers }
                 });
                 state.peerInstance = peer;
 
                 peer.on('open', (id) => {
                     state.peerId = id;
+                    initRoomHostRelay(roomHostId, iceServers);
+                    setTimeout(() => connectToRoomHost(roomHostId), 400);
                     syncParticipantToCloud();
                     broadcastTabPresence('join');
                     Object.values(state.remoteParticipants).forEach(p => {
@@ -1051,19 +1123,19 @@
 
         async function syncParticipantToCloud() {
             broadcastTabPresence('sync');
+            if (state.clientHostConn && state.clientHostConn.open) {
+                state.clientHostConn.send({ type: 'sync', user: getLocalUserPayload() });
+            }
+            if (state.hostPeer) {
+                const roster = [getLocalUserPayload(), ...Object.values(state.remoteParticipants)];
+                Object.values(state.hostConnections).forEach(c => {
+                    if (c.open) c.send({ type: 'roster', roster });
+                });
+            }
             if (!isFirebaseReady || !currentUser || !state.roomCode) return;
             try {
                 const userRef = doc(db, 'artifacts', appId, 'public', 'data', `meet_${state.roomCode}_users`, state.userId);
-                await setDoc(userRef, {
-                    id: state.userId,
-                    peerId: state.peerId || null,
-                    name: state.userName,
-                    micOn: state.micOn,
-                    camOn: state.camOn,
-                    screenSharing: state.screenSharing,
-                    handRaised: state.handRaised,
-                    lastSeen: Date.now()
-                });
+                await setDoc(userRef, getLocalUserPayload());
             } catch (e) {}
         }
 
@@ -1184,12 +1256,15 @@
             if (state.botSimulationInterval) clearInterval(state.botSimulationInterval);
             if (state.heartbeatInterval) clearInterval(state.heartbeatInterval);
             if (state.canvasAnimFrame) cancelAnimationFrame(state.canvasAnimFrame);
+            if (state.hostPeer) state.hostPeer.destroy();
             if (state.peerInstance) state.peerInstance.destroy();
             if (state.broadcastChannel) state.broadcastChannel.close();
 
             state.meetingStartTime = null;
             state.remoteParticipants = {};
             state.botParticipants = [];
+            state.hostConnections = {};
+            state.clientHostConn = null;
             state.activeCalls = {};
             state.remoteMediaStreams = {};
 
@@ -1258,13 +1333,24 @@
                         vid.className = 'w-full h-full object-contain bg-black';
                         tile.appendChild(vid);
                     } else if (state.camOn) {
-                        const vid = document.createElement('video');
-                        vid.autoplay = true;
-                        vid.playsInline = true;
-                        vid.muted = true;
-                        vid.srcObject = state.localStream || state.virtualStream;
-                        vid.className = `w-full h-full object-cover ${state.localStream ? 'mirror-video' : ''}`;
-                        tile.appendChild(vid);
+                        if (state.localStream && state.localStream.getVideoTracks().length > 0) {
+                            const vid = document.createElement('video');
+                            vid.autoplay = true;
+                            vid.playsInline = true;
+                            vid.muted = true;
+                            vid.srcObject = state.localStream;
+                            vid.className = 'w-full h-full object-cover mirror-video';
+                            tile.appendChild(vid);
+                        } else {
+                            // Vẽ trực tiếp trên Canvas để tương thích 100% Safari/Chrome Mobile
+                            const canvas = document.createElement('canvas');
+                            canvas.id = `local-studio-canvas-${state.userId}`;
+                            canvas.width = 480;
+                            canvas.height = 270;
+                            canvas.className = 'w-full h-full object-cover';
+                            tile.appendChild(canvas);
+                            drawVirtualStudioFrame(canvas, '● Camera Studio');
+                        }
                     } else {
                         tile.appendChild(createAvatarOverlay(p.name, '#2563eb'));
                     }
@@ -1529,6 +1615,14 @@
             appendChatMessage(chatObj);
             if (state.broadcastChannel) {
                 state.broadcastChannel.postMessage({ type: 'chat', senderId: state.userId, chat: chatObj });
+            }
+            if (state.clientHostConn && state.clientHostConn.open) {
+                state.clientHostConn.send({ type: 'chat', senderId: state.userId, chat: chatObj });
+            }
+            if (state.hostPeer) {
+                Object.values(state.hostConnections).forEach(c => {
+                    if (c.open) c.send({ type: 'chat', senderId: state.userId, chat: chatObj });
+                });
             }
             if (isFirebaseReady && currentUser && state.roomCode) {
                 try {
