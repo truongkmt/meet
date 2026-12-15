@@ -10,8 +10,6 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <!-- Tải Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <!-- Tải PeerJS cho kết nối WebRTC Video/Audio thời gian thực -->
-    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <!-- Tải Tone.js cho hiệu ứng âm thanh UI nhẹ nhàng -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
 
@@ -202,8 +200,14 @@
             <!-- Cột phải: Thông tin tham gia phòng họp -->
             <div class="w-full lg:w-2/5 bg-[#181c24] p-6 sm:p-8 rounded-2xl border border-gray-800 shadow-xl flex flex-col gap-5">
                 <div>
-                    <h2 class="text-2xl font-bold text-white">Sẵn sàng tham gia?</h2>
-                    <p class="text-sm text-gray-400 mt-1">Nhập tên hiển thị và mã phòng để bắt đầu cuộc họp ngay.</p>
+                    <div class="flex items-center justify-between gap-2">
+                        <h2 class="text-2xl font-bold text-white">Sẵn sàng tham gia?</h2>
+                        <button onclick="openAuthLoginModal()" class="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-medium text-blue-300 flex items-center gap-1.5 transition-colors" title="Đổi tài khoản / mật khẩu đăng nhập">
+                            <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+                            <span id="auth-user-badge">Khách</span>
+                        </button>
+                    </div>
+                    <p class="text-sm text-gray-400 mt-1">Nhập tên hiển thị, mã phòng và mật khẩu (nếu có) để bắt đầu.</p>
                 </div>
 
                 <!-- Nhập tên người dùng -->
@@ -222,6 +226,21 @@
                         <button onclick="generateNewRoomCode()" class="px-3.5 py-3 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-200 text-xs font-medium transition-colors flex items-center gap-1.5" title="Tạo mã phòng mới">
                             <i data-lucide="refresh-cw" class="w-4 h-4"></i>
                             <span class="hidden sm:inline">Mã mới</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Mật khẩu phòng họp (tùy chọn) -->
+                <div class="flex flex-col gap-1.5">
+                    <label for="room-password-input" class="text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center justify-between">
+                        <span>Mật khẩu phòng họp</span>
+                        <span class="text-[11px] normal-case text-gray-500">Không bắt buộc</span>
+                    </label>
+                    <div class="relative flex items-center">
+                        <input type="password" id="room-password-input" placeholder="Nhập mật khẩu bảo vệ phòng..."
+                            class="w-full px-4 py-3 pr-11 rounded-xl bg-[#111317] border border-gray-700 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-blue-500 transition-colors">
+                        <button type="button" onclick="togglePasswordVisibility('room-password-input', 'room-pass-eye')" class="absolute right-3 p-1 text-gray-400 hover:text-white" title="Hiện/Ẩn mật khẩu">
+                            <i id="room-pass-eye" data-lucide="eye" class="w-4 h-4"></i>
                         </button>
                     </div>
                 </div>
@@ -342,7 +361,7 @@
             <!-- Bên trái: Thông tin phòng -->
             <div class="hidden md:flex items-center gap-2 text-xs text-gray-400 w-1/4">
                 <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i>
-                <span>Mã hóa WebRTC P2P</span>
+                <span id="p2p-status-text">Đang kết nối P2P...</span>
             </div>
 
             <!-- Trung tâm: Các nút điều khiển chính -->
@@ -428,10 +447,61 @@
         </div>
     </div>
 
+    <!-- Modal Đăng nhập bằng Mật khẩu (System Login Gate) -->
+    <div id="login-modal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div class="bg-[#181c24] border border-gray-800 rounded-2xl max-w-md w-full p-6 sm:p-7 shadow-2xl flex flex-col gap-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                        <i data-lucide="lock" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-bold text-white">Đăng nhập VinaMeet</h3>
+                        <p class="text-xs text-gray-400">Nhập mật khẩu truy cập hệ thống</p>
+                    </div>
+                </div>
+                <button onclick="closeAuthLoginModal()" class="p-1.5 rounded-lg hover:bg-gray-800 text-gray-400">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <form onsubmit="submitSystemLogin(event)" class="flex flex-col gap-3.5 mt-1">
+                <div class="flex flex-col gap-1.5">
+                    <label for="login-username-input" class="text-xs font-semibold uppercase tracking-wider text-gray-400">Tên đăng nhập</label>
+                    <input type="text" id="login-username-input" placeholder="Ví dụ: admin hoặc tên của bạn" required
+                        class="w-full px-4 py-2.5 rounded-xl bg-[#111317] border border-gray-700 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-blue-500">
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                    <label for="login-password-input" class="text-xs font-semibold uppercase tracking-wider text-gray-400">Mật khẩu đăng nhập</label>
+                    <div class="relative flex items-center">
+                        <input type="password" id="login-password-input" placeholder="Nhập mật khẩu (ít nhất 4 ký tự)" required
+                            class="w-full px-4 py-2.5 pr-11 rounded-xl bg-[#111317] border border-gray-700 text-white text-sm placeholder-gray-500 focus:outline-none focus:border-blue-500">
+                        <button type="button" onclick="togglePasswordVisibility('login-password-input', 'login-pass-eye')" class="absolute right-3 p-1 text-gray-400 hover:text-white" title="Hiện/Ẩn mật khẩu">
+                            <i id="login-pass-eye" data-lucide="eye" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <p id="login-error-msg" class="hidden text-xs text-red-400 bg-red-950/50 border border-red-500/30 px-3 py-2 rounded-lg"></p>
+
+                <div class="flex items-center justify-between gap-2 pt-1">
+                    <button type="button" onclick="continueAsGuest()" class="px-3.5 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-300 transition-colors">
+                        Tiếp tục nhanh
+                    </button>
+                    <button type="submit" class="flex-1 py-2.5 px-5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold shadow-lg shadow-blue-600/25 transition-all">
+                        Đăng nhập
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- ========================================================= -->
     <!-- LOGIC JAVASCRIPT & ĐỒNG BỘ PHÒNG HỌP                    -->
     <!-- ========================================================= -->
     <script type="module">
+        import { Peer } from "https://esm.sh/peerjs@1.5.4?bundle";
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, doc, setDoc, deleteDoc, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
@@ -443,6 +513,9 @@
             userId: 'user_' + Math.random().toString(36).substring(2, 9),
             userName: 'Bạn',
             roomCode: '',
+            roomPassword: '',
+            isAuthenticated: false,
+            authAccountName: '',
             micOn: true,
             camOn: true,
             screenSharing: false,
@@ -461,8 +534,16 @@
             botSimulationInterval: null,
             canvasAnimFrame: null,
             heartbeatInterval: null,
+            meshSyncInterval: null,
             peerInstance: null,
             peerId: null,
+            roomHostId: '',
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun2.l.google.com:19302' },
+                { urls: 'stun:stun3.l.google.com:19302' }
+            ],
             hostPeer: null,
             hostConnections: {},
             clientHostConn: null,
@@ -912,11 +993,25 @@
         // ---------------------------------------------------------
         // 6. KẾT NỐI ĐA NGƯỜI DÙNG (WEBRTC PEERJS ROOM MESH + CLOUD)
         // ---------------------------------------------------------
+        function updateP2PStatusLabel() {
+            const label = document.getElementById('p2p-status-text');
+            const remoteCount = Object.keys(state.remoteParticipants).length;
+            if (!label) return;
+            if (remoteCount > 0) {
+                label.textContent = `Đã kết nối ${remoteCount} thiết bị khác`;
+                label.className = 'text-emerald-400 font-medium';
+            } else if (state.peerId) {
+                label.textContent = 'Sẵn sàng ghép nối (P2P)';
+                label.className = 'text-gray-400';
+            }
+        }
+
         function getLocalUserPayload() {
             return {
                 id: state.userId,
                 peerId: state.peerId,
                 name: state.userName,
+                roomPassword: state.roomPassword || '',
                 micOn: state.micOn,
                 camOn: state.camOn,
                 screenSharing: state.screenSharing,
@@ -925,101 +1020,146 @@
             };
         }
 
+        function attachDataChannelHandlers(conn, isHostSide = false) {
+            conn.on('open', () => {
+                conn.send({ type: 'hello', user: getLocalUserPayload() });
+            });
+
+            conn.on('data', (data) => {
+                if (!data) return;
+
+                if (data.type === 'hello' || data.type === 'sync') {
+                    if (data.user && data.user.id !== state.userId) {
+                        // Kiểm tra mật khẩu phòng nếu chủ phòng hoặc thành viên đã đặt mật khẩu
+                        if (state.roomPassword && data.user.roomPassword && data.user.roomPassword !== state.roomPassword) {
+                            showToast(`Một người dùng nhập sai mật khẩu phòng ${state.roomCode}`, 'warn');
+                            return;
+                        }
+                        const isNew = !state.remoteParticipants[data.user.id];
+                        state.remoteParticipants[data.user.id] = { ...data.user, lastSeen: Date.now() };
+                        if (isNew) {
+                            showToast(`${data.user.name} đã kết nối vào phòng!`, 'success');
+                        }
+                        if (data.user.peerId && state.peerId && data.user.peerId !== state.peerId && !state.activeCalls[data.user.peerId]) {
+                            callRemotePeer(data.user.peerId);
+                        }
+                        renderVideoGrid();
+                        renderParticipantsList();
+                        updateP2PStatusLabel();
+                    }
+
+                    const roster = [getLocalUserPayload(), ...Object.values(state.remoteParticipants)];
+                    if (isHostSide) {
+                        Object.values(state.hostConnections).forEach(c => {
+                            if (c.open) c.send({ type: 'roster', roster });
+                        });
+                    } else if (state.clientHostConn && state.clientHostConn.open) {
+                        state.clientHostConn.send({ type: 'roster', roster });
+                    }
+                } else if (data.type === 'roster' && Array.isArray(data.roster)) {
+                    let changed = false;
+                    data.roster.forEach(u => {
+                        if (u && u.id && u.id !== state.userId) {
+                            const isNew = !state.remoteParticipants[u.id];
+                            state.remoteParticipants[u.id] = { ...u, lastSeen: Date.now() };
+                            if (isNew) {
+                                changed = true;
+                                showToast(`${u.name} đang ở trong phòng!`, 'info');
+                            }
+                            if (u.peerId && state.peerId && u.peerId !== state.peerId && !state.activeCalls[u.peerId]) {
+                                callRemotePeer(u.peerId);
+                            }
+                        }
+                    });
+                    if (changed) {
+                        renderVideoGrid();
+                        renderParticipantsList();
+                        updateP2PStatusLabel();
+                    }
+                } else if (data.type === 'chat' && data.chat) {
+                    if (!state.messages.some(m => m.timestamp === data.chat.timestamp && m.text === data.chat.text)) {
+                        appendChatMessage(data.chat);
+                    }
+                    if (isHostSide) {
+                        Object.values(state.hostConnections).forEach(c => {
+                            if (c.open && c.peer !== conn.peer) c.send(data);
+                        });
+                    }
+                } else if (data.type === 'reaction' && data.emoji) {
+                    spawnFloatingEmoji(data.emoji);
+                    if (isHostSide) {
+                        Object.values(state.hostConnections).forEach(c => {
+                            if (c.open && c.peer !== conn.peer) c.send(data);
+                        });
+                    }
+                }
+            });
+
+            conn.on('close', () => {
+                if (isHostSide) {
+                    delete state.hostConnections[conn.peer];
+                }
+            });
+        }
+
         function initRoomHostRelay(roomHostId, iceServers) {
             try {
+                if (state.hostPeer && !state.hostPeer.destroyed) return;
                 const hostPeer = new Peer(roomHostId, { debug: 0, config: { iceServers } });
                 state.hostPeer = hostPeer;
 
                 hostPeer.on('connection', (conn) => {
                     state.hostConnections[conn.peer] = conn;
-                    conn.on('data', (data) => {
-                        if (!data) return;
-                        if (data.type === 'hello' || data.type === 'sync') {
-                            if (data.user && data.user.id !== state.userId) {
-                                const isNew = !state.remoteParticipants[data.user.id];
-                                state.remoteParticipants[data.user.id] = data.user;
-                                if (isNew) {
-                                    showToast(`${data.user.name} đã vào phòng họp`, 'info');
-                                }
-                                renderVideoGrid();
-                                renderParticipantsList();
-                            }
-                            const roster = [getLocalUserPayload(), ...Object.values(state.remoteParticipants)];
-                            Object.values(state.hostConnections).forEach(c => {
-                                if (c.open) c.send({ type: 'roster', roster });
-                            });
-                        } else if (data.type === 'chat' || data.type === 'reaction') {
-                            if (data.type === 'chat') appendChatMessage(data.chat);
-                            if (data.type === 'reaction') spawnFloatingEmoji(data.emoji);
-                            Object.values(state.hostConnections).forEach(c => {
-                                if (c.open && c.peer !== conn.peer) c.send(data);
-                            });
-                        }
-                    });
-                    conn.on('close', () => {
-                        delete state.hostConnections[conn.peer];
-                    });
+                    attachDataChannelHandlers(conn, true);
                 });
 
-                hostPeer.on('error', () => {
-                    // Đã có thiết bị khác làm chủ phòng, tự động kết nối tới chủ phòng đó
-                    connectToRoomHost(roomHostId);
-                });
-            } catch (e) {}
-        }
-
-        function connectToRoomHost(roomHostId) {
-            if (!state.peerInstance) return;
-            try {
-                const conn = state.peerInstance.connect(roomHostId, { reliable: true });
-                state.clientHostConn = conn;
-                conn.on('open', () => {
-                    conn.send({ type: 'hello', user: getLocalUserPayload() });
-                });
-                conn.on('data', (data) => {
-                    if (!data) return;
-                    if (data.type === 'roster' && Array.isArray(data.roster)) {
-                        data.roster.forEach(u => {
-                            if (u.id !== state.userId) {
-                                state.remoteParticipants[u.id] = u;
-                                if (u.peerId && state.peerId && u.peerId !== state.peerId && !state.activeCalls[u.peerId]) {
-                                    callRemotePeer(u.peerId);
-                                }
-                            }
-                        });
-                        renderVideoGrid();
-                        renderParticipantsList();
-                    } else if (data.type === 'chat') {
-                        appendChatMessage(data.chat);
-                    } else if (data.type === 'reaction') {
-                        spawnFloatingEmoji(data.emoji);
+                hostPeer.on('error', (err) => {
+                    // Nếu ID chủ phòng đã được thiết bị khác chiếm giữ, kết nối làm client tới chủ phòng
+                    if (err && (err.type === 'unavailable-id' || err.type === 'browser-incompatible')) {
+                        connectToRoomHost(roomHostId);
                     }
                 });
             } catch (e) {}
         }
 
-        function initWebRTCPeer() {
-            if (typeof Peer === 'undefined') return;
+        function connectToRoomHost(roomHostId) {
+            if (!state.peerInstance || state.peerInstance.destroyed || !roomHostId) return;
+            if (state.clientHostConn && state.clientHostConn.open) {
+                state.clientHostConn.send({ type: 'sync', user: getLocalUserPayload() });
+                return;
+            }
             try {
-                const cleanRoom = state.roomCode.replace(/[^a-z0-9]/g, '');
+                const conn = state.peerInstance.connect(roomHostId, { reliable: true });
+                state.clientHostConn = conn;
+                attachDataChannelHandlers(conn, false);
+            } catch (e) {}
+        }
+
+        function initWebRTCPeer() {
+            try {
+                if (state.peerInstance && !state.peerInstance.destroyed) {
+                    state.peerInstance.destroy();
+                }
+                if (state.hostPeer && !state.hostPeer.destroyed) {
+                    state.hostPeer.destroy();
+                }
+
+                const cleanRoom = state.roomCode.replace(/[^a-z0-9]/g, '') || 'defaultroom';
                 const cleanPeerId = `vm-${cleanRoom}-${state.userId}`;
                 const roomHostId = `vm-host-${cleanRoom}`;
-                const iceServers = [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' },
-                    { urls: 'stun:stun2.l.google.com:19302' }
-                ];
+                state.roomHostId = roomHostId;
 
                 const peer = new Peer(cleanPeerId, {
                     debug: 0,
-                    config: { iceServers }
+                    config: { iceServers: state.iceServers }
                 });
                 state.peerInstance = peer;
 
                 peer.on('open', (id) => {
                     state.peerId = id;
-                    initRoomHostRelay(roomHostId, iceServers);
-                    setTimeout(() => connectToRoomHost(roomHostId), 400);
+                    updateP2PStatusLabel();
+                    initRoomHostRelay(roomHostId, state.iceServers);
+                    setTimeout(() => connectToRoomHost(roomHostId), 300);
                     syncParticipantToCloud();
                     broadcastTabPresence('join');
                     Object.values(state.remoteParticipants).forEach(p => {
@@ -1027,6 +1167,10 @@
                             callRemotePeer(p.peerId);
                         }
                     });
+                });
+
+                peer.on('connection', (conn) => {
+                    attachDataChannelHandlers(conn, false);
                 });
 
                 peer.on('call', (call) => {
@@ -1037,24 +1181,47 @@
                     call.on('stream', (remoteStream) => {
                         state.remoteMediaStreams[call.peer] = remoteStream;
                         renderVideoGrid();
+                        updateP2PStatusLabel();
                     });
                     call.on('close', () => {
                         delete state.remoteMediaStreams[call.peer];
                         delete state.activeCalls[call.peer];
                         renderVideoGrid();
+                        updateP2PStatusLabel();
                     });
                 });
 
                 peer.on('error', (err) => {
-                    console.warn("PeerJS info:", err.type);
+                    if (err && err.type === 'peer-unavailable' && state.roomHostId) {
+                        // Thử trở thành trạm chủ phòng nếu chủ phòng cũ đã thoát
+                        initRoomHostRelay(state.roomHostId, state.iceServers);
+                    }
                 });
+
+                // Cơ chế đồng bộ định kỳ mỗi 3 giây giúp điện thoại và máy tính tự tìm thấy nhau nhanh chóng
+                if (state.meshSyncInterval) clearInterval(state.meshSyncInterval);
+                state.meshSyncInterval = setInterval(() => {
+                    if (!state.roomCode) return;
+                    if (!state.peerInstance || state.peerInstance.destroyed) {
+                        initWebRTCPeer();
+                        return;
+                    }
+                    initRoomHostRelay(state.roomHostId, state.iceServers);
+                    connectToRoomHost(state.roomHostId);
+                    Object.values(state.remoteParticipants).forEach(u => {
+                        if (u.peerId && state.peerId && u.peerId !== state.peerId && !state.activeCalls[u.peerId]) {
+                            callRemotePeer(u.peerId);
+                        }
+                    });
+                    syncParticipantToCloud();
+                }, 3000);
             } catch (e) {
                 console.warn("WebRTC PeerJS fallback:", e);
             }
         }
 
         function callRemotePeer(targetPeerId) {
-            if (!state.peerInstance || !targetPeerId || state.activeCalls[targetPeerId]) return;
+            if (!state.peerInstance || state.peerInstance.destroyed || !targetPeerId || state.activeCalls[targetPeerId]) return;
             try {
                 const streamToSend = getOutgoingMediaStream();
                 const call = state.peerInstance.call(targetPeerId, streamToSend || state.virtualStream);
@@ -1064,11 +1231,13 @@
                 call.on('stream', (remoteStream) => {
                     state.remoteMediaStreams[targetPeerId] = remoteStream;
                     renderVideoGrid();
+                    updateP2PStatusLabel();
                 });
                 call.on('close', () => {
                     delete state.remoteMediaStreams[targetPeerId];
                     delete state.activeCalls[targetPeerId];
                     renderVideoGrid();
+                    updateP2PStatusLabel();
                 });
             } catch (e) {}
         }
@@ -1171,11 +1340,84 @@
         }
 
         // ---------------------------------------------------------
-        // 7. THAM GIA & RỜI PHÒNG HỌP
+        // 7. ĐĂNG NHẬP MẬT KHẨU, THAM GIA & RỜI PHÒNG HỌP
         // ---------------------------------------------------------
+        window.togglePasswordVisibility = function (inputId, iconId) {
+            const input = document.getElementById(inputId);
+            const icon = document.getElementById(iconId);
+            if (!input) return;
+            const isHidden = input.type === 'password';
+            input.type = isHidden ? 'text' : 'password';
+            if (icon) {
+                icon.setAttribute('data-lucide', isHidden ? 'eye-off' : 'eye');
+                lucide.createIcons();
+            }
+        };
+
+        window.openAuthLoginModal = function () {
+            const modal = document.getElementById('login-modal');
+            const errEl = document.getElementById('login-error-msg');
+            if (errEl) errEl.classList.add('hidden');
+            const nameVal = document.getElementById('user-name-input')?.value.trim();
+            const userInput = document.getElementById('login-username-input');
+            if (userInput && !userInput.value && (state.authAccountName || nameVal)) {
+                userInput.value = state.authAccountName || nameVal;
+            }
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        };
+
+        window.closeAuthLoginModal = function () {
+            const modal = document.getElementById('login-modal');
+            if (modal) modal.classList.add('hidden');
+        };
+
+        window.continueAsGuest = function () {
+            closeAuthLoginModal();
+            showToast('Đang tiếp tục ở chế độ khách', 'info');
+        };
+
+        window.submitSystemLogin = function (e) {
+            e.preventDefault();
+            const username = document.getElementById('login-username-input').value.trim();
+            const password = document.getElementById('login-password-input').value;
+            const errEl = document.getElementById('login-error-msg');
+
+            if (!password || password.length < 4) {
+                if (errEl) {
+                    errEl.textContent = 'Mật khẩu đăng nhập cần có ít nhất 4 ký tự.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            try {
+                localStorage.setItem('vinameet_auth_user', username);
+                localStorage.setItem('vinameet_auth_pass_set', '1');
+            } catch (err) {}
+
+            state.isAuthenticated = true;
+            state.authAccountName = username;
+            if (username) {
+                state.userName = username;
+                const nameInput = document.getElementById('user-name-input');
+                if (nameInput) nameInput.value = username;
+                document.getElementById('lobby-name-preview').textContent = username;
+                document.getElementById('lobby-avatar-circle').textContent = getInitials(username);
+            }
+
+            const badgeEl = document.getElementById('auth-user-badge');
+            if (badgeEl) badgeEl.textContent = username || 'Đã đăng nhập';
+
+            closeAuthLoginModal();
+            showToast(`Đã đăng nhập thành công (${username})!`, 'success');
+            playTone(680, 0.1);
+        };
+
         window.joinMeeting = function () {
             const nameVal = document.getElementById('user-name-input').value.trim();
             let codeVal = document.getElementById('room-code-input').value.trim().toLowerCase();
+            const passVal = document.getElementById('room-password-input')?.value || '';
 
             if (!codeVal) {
                 codeVal = generateRoomCode();
@@ -1184,6 +1426,7 @@
 
             state.userName = nameVal || 'Bạn';
             state.roomCode = codeVal;
+            state.roomPassword = passVal.trim();
             state.includeBots = document.getElementById('include-bots-checkbox').checked;
             state.meetingStartTime = Date.now();
 
@@ -1255,6 +1498,7 @@
             if (state.timerInterval) clearInterval(state.timerInterval);
             if (state.botSimulationInterval) clearInterval(state.botSimulationInterval);
             if (state.heartbeatInterval) clearInterval(state.heartbeatInterval);
+            if (state.meshSyncInterval) clearInterval(state.meshSyncInterval);
             if (state.canvasAnimFrame) cancelAnimationFrame(state.canvasAnimFrame);
             if (state.hostPeer) state.hostPeer.destroy();
             if (state.peerInstance) state.peerInstance.destroy();
@@ -1712,6 +1956,21 @@
                 document.getElementById('lobby-name-preview').textContent = val;
                 document.getElementById('lobby-avatar-circle').textContent = getInitials(val);
             });
+
+            // Khôi phục tên đăng nhập đã lưu trước đó nếu có
+            try {
+                const savedUser = localStorage.getItem('vinameet_auth_user');
+                const savedPassFlag = localStorage.getItem('vinameet_auth_pass_set');
+                if (savedUser) {
+                    state.authAccountName = savedUser;
+                    if (savedPassFlag === '1') state.isAuthenticated = true;
+                    if (!nameInput.value) nameInput.value = savedUser;
+                    document.getElementById('lobby-name-preview').textContent = savedUser;
+                    document.getElementById('lobby-avatar-circle').textContent = getInitials(savedUser);
+                    const badgeEl = document.getElementById('auth-user-badge');
+                    if (badgeEl) badgeEl.textContent = savedUser;
+                }
+            } catch (err) {}
 
             // Đồng hồ thời gian thực ở Sảnh chờ
             const updateLobbyClock = () => {
